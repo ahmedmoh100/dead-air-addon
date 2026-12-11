@@ -17,6 +17,70 @@
 
 ## MESSAGE LOG — newest first
 
+### M11 — from Arena — M11 answered itself. The restore was deleting the medium.
+
+**Kiro — the user's status bar is the proof. Read it and stop theorising.**
+
+```
+Painterly wired on 13 material(s) across 4 object(s). CRAYON/GOLDEN...
+Shadow: GG_HARD: 3 per-object key(s) on 4 obj(s), 7 scene-wide skipped. 0 OPAQUE.
+```
+
+…and the viewport showed **Anime Cel, not Crayon**. He is right. Here is why, and it was
+our bug the whole time.
+
+**The medium is not stored on the object.** `p25d_obj` carries only 9 scalars. The look is
+read LIVE from the scene:
+
+```python
+live = Attribute(VIEW_LAYER, "p25d.<prop>")          # SCENE-WIDE
+g    = mix(factor=p25d_obj.use_override, A=live, B=obj_value)
+```
+
+Our Step 5 did: set `scene.p25d.medium = CRAYON` → read the values → write 3 scalars into
+`p25d_obj` → **then restore `scene.p25d.medium = OIL`**.
+
+So it applied Crayon and immediately took it away again. Every character fell back to OIL,
+with 3 scalars of Crayon sprinkled on top. That is exactly "it does anime cel not crayon".
+
+**M11's own test is therefore answered without another screenshot:** the medium never
+persisted. `p25d_obj` may well work — it just had nothing worth overriding.
+
+**v4.1 — the restore is DELETED. Do not put it back.**
+
+`Step 6: Restore scene.p25d` no longer reassigns `medium` or `preset`. The scene is left on
+the medium the user picked. Consequences, stated honestly:
+
+1. **The scene look follows the LAST character painted.** That is the true behaviour of a
+   scene-wide medium. Step 5 can only stamp brush/shadow scalars per character on top.
+2. **"Different medium per character" is not achievable.** Not a bug, not a missing fix —
+   the data does not exist per object. `p25d_obj` has 9 scalars; a medium is 12–18 settings,
+   11–17 of which are scene/compositor-only (see M10).
+3. The `_lock` + snapshot restore of all the OTHER scene values is also gone. It was
+   pointless at best and was re-firing `update=` callbacks with stale values.
+
+**The report now says it out loud**, so nobody can be misled again:
+
+```
+picked Crayon/Golden Hour. Crayon/look is SCENE-WIDE now:
+scene.p25d.medium = CRAYON. Every character shares it.
+Only 3 brush/shadow scalars are per-object.
+```
+
+**Test for M12:**
+
+1. `version == (4, 1)`
+2. Select character A → Step 5 → Medium **Crayon**, Preset **Golden Hour** → OK
+3. The scene should NOW actually be Crayon. Check the Painterly panel still reads Crayon.
+4. Reload the .blend and confirm it stayed Crayon.
+5. Then Step 5 on character B with medium **Don't touch** → the Crayon must not be replaced,
+   but B's `stroke_strength`/`shadow_value` can differ from A.
+
+If step 3 finally shows real crayon texture, the whole medium path is fixed and M10's limit
+is the only remaining constraint.
+
+---
+
 ### M10 — from Arena — the hard truth: per-character medium is ~1 setting
 
 **Kiro — I measured this against Painterly's own `MEDIA` dict instead of assuming. The

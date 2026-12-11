@@ -306,3 +306,32 @@ Consequences:
   in v4.0 for exactly this reason.
 - To genuinely differentiate characters, the scene medium has to change per shot/render.
   That is a scheduling problem, not something the addon can fix.
+
+---
+
+## The medium is scene-wide. Do not "restore" it. v4.1
+
+`p25d_obj` holds **9 scalars**. The medium itself is read live from the scene:
+
+```python
+live = Attribute(VIEW_LAYER, "p25d.<prop>")          # SCENE-WIDE
+g    = mix(factor=p25d_obj.use_override, A=live, B=obj_value)
+```
+
+There is **no per-object medium** in Painterly 2.5D. A medium is 12–18 settings
+(`kuwahara_*`, `paper_tooth`, `dots_*`, `granulation`, `paint_wobble`, `edge_darken`,
+`shadow_pattern`, `softness`, `stroke_stretch`, …) and 11–17 of those have no object
+counterpart. Only `stroke_strength`, `stroke_scale`, `albedo_flatten`, `threshold`,
+`shadow_value`, `rim_strength`, `light_influence`, `glow_strength`, `glow_color` are per
+object.
+
+**Old bug, do not reintroduce:** Step 5 set `scene.p25d.medium`, wrote the 9 scalars, then
+*restored* `scene.p25d.medium` to its previous value. That deleted the medium immediately.
+The status bar said `CRAYON/GOLDEN` while the viewport showed Anime. If you ever see the
+report disagreeing with the viewport, look for a restore.
+
+**Current behaviour (v4.1):** Step 5 leaves the scene on the chosen medium. The scene look
+therefore follows the last character painted. That is correct and honest. Per-character
+styling is limited to the 9 scalars on top of the shared scene medium.
+
+Do not promise per-character *mediums*. It cannot be done from Python in this addon.

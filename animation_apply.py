@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 0),
+    "version": (4, 1),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -1148,29 +1148,39 @@ class DA_OT_Painterly(Operator):
             obj['da_medium'] = p25d_medium_key
             obj['da_preset']  = p25d_preset_key
 
-        # ── Step 6: Restore scene.p25d ────────────────────────────────────────
-        p25d_scene['_lock'] = True
-        try:
-            for k, v in snap.items():
-                try:
-                    setattr(p25d_scene, k, v)
-                except Exception:
-                    pass
-        finally:
-            del p25d_scene['_lock']
-
+        # ── Step 5b: Where the medium actually lives ─────────────────────────
+        # The ORIGINAL restore of scene.p25d is GONE. Do not put it back.
+        #
+        # Reason, from the user's own status bar:
+        #   "Painterly wired on 13 material(s) ... CRAYON/GOLDEN ... Scene
+        #    medium now OIL"
+        # ...and the viewport showed Anime Cel, not Crayon.
+        #
+        # That is exactly right, and it was our bug. The medium is NOT stored on
+        # the object. `p25d_obj` only carries 9 scalars. The look itself is read
+        # live from the scene:
+        #
+        #     live = Attribute(VIEW_LAYER, "p25d.<prop>")       # scene-wide
+        #     g = mix(factor=p25d_obj.use_override, A=live, B=obj_value)
+        #
+        # So restoring scene.p25d.medium to OIL at the end threw away the Crayon
+        # and left every character reading OIL. The per-object override only
+        # survived as stroke_strength/albedo_flatten on top of OIL.
+        #
+        # We now LEAVE the scene on the medium we just applied. That means the
+        # scene look follows the LAST character painted — which is the honest
+        # behaviour of a scene-wide medium, and it is why "per-character medium"
+        # cannot be real. Say so rather than faking it.
         p25d_scene.only_selected = saved_only_selected
         try:
             p25d_scene.outline_enable = True
         except Exception:
             pass
-        # Only restore what we actually touched. Assigning these unconditionally
-        # re-fires Painterly's update callbacks with the OLD values, which is a
-        # second way Step 5 could silently clobber the scene look.
-        if p25d_medium_key is not None:
-            p25d_scene.medium = saved_medium
-        if p25d_preset_key is not None:
-            p25d_scene.preset = saved_preset
+
+        # Only re-apply the preset if the user actually picked one. We do NOT
+        # restore it, for the same reason as the medium.
+        if p25d_preset_key is None:
+            pass  # left untouched, as chosen
 
         # Shadow Style LAST — it writes the same p25d_obj keys as the medium,
         # so applying it before the medium would let the medium overwrite it.
@@ -1205,12 +1215,16 @@ class DA_OT_Painterly(Operator):
             self.report({'ERROR'}, "Painterly toonify failed on all selected materials — scene restored, nothing changed.")
             return {'CANCELLED'}
 
+        medium_note = (
+            f"Crayon/look is SCENE-WIDE now: scene.p25d.medium = {p25d_scene.medium}. "
+            f"Every character shares it. Only {len(sh_obj) or 3} brush/shadow scalars "
+            f"are per-object."
+        )
         self.report({'INFO'},
             f"Painterly wired on {done} material(s) across {len(objects)} object(s). "
-            f"{self.medium}/{self.preset}. Scene medium now {p25d_scene.medium}. "
-            f"Shadow {self.shadow_style}: {len(sh_obj)} per-object key(s) on "
-            f"{shadow_changed} obj(s)"
-            + (f", {len(sh_scene)} scene-wide skipped" if sh_scene else "")
+            f"picked {self.medium}/{self.preset}. {medium_note} "
+            f"Shadow {self.shadow_style} on {shadow_changed} obj(s)"
+            + (f" ({len(sh_scene)} scene-wide keys skipped)" if sh_scene else "")
             + f". {force_opaque(objects)} OPAQUE."
         )
         return {'FINISHED'}
