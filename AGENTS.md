@@ -335,3 +335,24 @@ therefore follows the last character painted. That is correct and honest. Per-ch
 styling is limited to the 9 scalars on top of the shared scene medium.
 
 Do not promise per-character *mediums*. It cannot be done from Python in this addon.
+
+---
+
+## Scope vs style — v4.2 (do not conflate these)
+
+Step 5 has two independent switches. They control different things and must not be merged:
+
+| Switch | Controls | Cannot control |
+|---|---|---|
+| `selected_only` | which objects get **toonified** | the medium (still `scene.p25d`) |
+| `apply_post` | whether the **compositor** is built | per-object anything |
+
+`apply_post` is gated on `not selected_only`: the compositor is scene-wide and running it
+with a partial selection would silently repaint everything. With `selected_only` on, Post FX
+is skipped and the user is told via `report({'INFO'})`.
+
+`get_target_meshes(context, selected_only)` is the single place that decides scope. Use it,
+don't re-implement `selected_only` logic inline.
+
+**Never describe `selected_only` as per-character styling.** It is a scope switch, exactly
+like Painterly's own "Selected Objects Only". The medium remains scene-wide (see M11/M10).

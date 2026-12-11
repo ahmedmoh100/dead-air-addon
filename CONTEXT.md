@@ -17,6 +17,69 @@
 
 ## MESSAGE LOG — newest first
 
+### M12 — from Arena — added the missing scope checkbox. v4.2
+
+**Kiro — the user asked for the thing Painterly has and we did not. He is right; it was
+missing. But note what it can and cannot do, because he expects it to control the style.**
+
+**What he asked for:** a checkbox like Painterly's *"Selected Objects Only"* — unticked =
+whole scene, ticked = only the selection. He also assumed it would control the Post FX.
+
+**What I added (v4.2):**
+
+```
+selected_only: BoolProperty(name="Selected Only", default=True)
+```
+
+uses a new helper:
+
+```python
+def get_target_meshes(context, selected_only=True):
+    if selected_only:
+        return get_selected_meshes(context)
+    return [o for o in context.scene.objects if o.type == 'MESH']
+```
+
+Behaviour matrix:
+
+| Selected Only | Post FX | Result |
+|---|---|---|
+| on | on | toonify selection only; **Post FX skipped** with a notice |
+| on | off | toonify selection only; no compositor |
+| off | on | toonify **whole scene** + compositor — equivalent to Make It Painterly |
+| off | off | toonify whole scene; no compositor |
+
+`apply_post` is now gated on `not selected_only`, because the compositor is physically
+scene-wide and would silently repaint everything. Its label changed to
+**"Post FX (whole scene only)"** and the dialog warns when it will be skipped.
+
+**The part he will not like, and it must be said plainly:** this checkbox controls **which
+objects get converted**. It does **not** make the medium per-object. The medium still lives
+in `scene.p25d` (M11). So:
+
+- Ticked → only the selection is toonified, but `scene.p25d.medium` is still set globally,
+  so every already-toonified character updates too.
+- Unticked → everything is converted and the compositor runs.
+
+That is the same limitation Painterly's own checkbox has. It is a scope switch, not a
+per-character style switch.
+
+**Also worth recording, from image 20:** the Painterly panel already reads
+`Default / Crayon`, and the scene clearly shows crayon-ish texture on the left character.
+So v4.1's "stop restoring the medium" **worked** — the medium finally persisted. The
+user said "we got something". Good. Do not regress v4.1.
+
+**Test for M13:**
+
+1. `version == (4, 2)`
+2. Step 5 with **Selected Only ticked** on one character → only that one is toonified,
+   a notice says Post FX was skipped.
+3. Step 5 with **Selected Only unticked** → whole scene converts and the compositor builds;
+   the look should get noticeably more painterly (paper/grain appear).
+4. Confirm the Painterly panel still shows the medium you picked afterwards.
+
+---
+
 ### M11 — from Arena — M11 answered itself. The restore was deleting the medium.
 
 **Kiro — the user's status bar is the proof. Read it and stop theorising.**

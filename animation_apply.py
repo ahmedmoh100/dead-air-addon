@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 1),
+    "version": (4, 2),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -342,6 +342,14 @@ def guess_shadow_color(mat_name, has_texture, base_color):
 
 def get_selected_meshes(context):
     return [obj for obj in context.selected_objects if obj.type == 'MESH']
+
+
+def get_target_meshes(context, selected_only=True):
+    """Meshes to operate on. selected_only=False takes every mesh in the scene
+    (mirrors Painterly's own 'Selected Objects Only' checkbox being unticked)."""
+    if selected_only:
+        return get_selected_meshes(context)
+    return [o for o in context.scene.objects if o.type == 'MESH']
 
 
 def make_materials_single_user(objects):
@@ -767,7 +775,17 @@ def apply_shadow_preset(objects, preset_key, allow_scene_wide=False):
 class DA_OT_Painterly(Operator):
     bl_idname  = "da.painterly"
     bl_label   = "5 — Apply Painterly"
-    bl_description = "Apply Painterly toon to selected objects. Per-character style, scene restored after."
+    bl_description = ("Apply the Painterly look. Tick 'Selected Only' to restrict which "
+                      "objects get toonified; the medium itself is always scene-wide.")
+
+    selected_only: BoolProperty(
+        name="Selected Only",
+        description=("Only toonify the selected objects. OFF = every mesh object in the "
+                     "scene (matches Painterly's own 'Selected Objects Only' checkbox). "
+                     "NOTE: the MEDIUM is scene-wide either way — this only controls "
+                     "which objects are converted."),
+        default=True,
+    )
 
     preset: EnumProperty(
         name="Preset",
@@ -796,11 +814,10 @@ class DA_OT_Painterly(Operator):
     )
 
     apply_post: BoolProperty(
-        name="Apply Post FX (scene-wide)",
-        description=("Builds the Painterly compositor pass: paper texture, Kuwahara "
-                     "painting, dots/grain. These are what make Crayon read as Crayon. "
-                     "They are SCENE-WIDE, so every character shares them. Safe to "
-                     "leave on — Step 5 does not reset post settings."),
+        name="Post FX (whole scene only)",
+        description=("Builds the Painterly compositor: paper texture, Kuwahara, dots/grain. "
+                     "This is a SCENE-WIDE compositor pass — it cannot be per object. "
+                     "It only runs when 'Selected Only' is unticked. Skipped otherwise."),
         default=True,
     )
 
@@ -826,20 +843,24 @@ class DA_OT_Painterly(Operator):
         layout.prop(self, "preset")
         layout.prop(self, "medium")
         layout.separator()
+        layout.prop(self, "selected_only")
         layout.prop(self, "shadow_style")
         layout.separator()
         layout.prop(self, "apply_post")
-        if self.apply_post:
+        if self.apply_post and self.selected_only:
             box = layout.box()
-            box.label(text="\u26a0 Post FX affects the whole scene,", icon='ERROR')
-            box.label(text="   not just selected objects.")
+            box.label(text="Post FX will be SKIPPED.", icon='INFO')
+            box.label(text="It is scene-wide; untick Selected Only")
+            box.label(text="to apply the full painterly pass.")
 
     def execute(self, context):
-        objects = get_selected_meshes(context)
         scene   = context.scene
+        objects = get_target_meshes(context, self.selected_only)
 
         if not objects:
-            self.report({'ERROR'}, "No mesh objects selected.")
+            self.report({'ERROR'},
+                "No mesh objects selected." if self.selected_only
+                else "No mesh objects in the scene.")
             return {'CANCELLED'}
 
         # Per-character medium, expressed ONLY as object-override properties.
@@ -1205,7 +1226,15 @@ class DA_OT_Painterly(Operator):
                 except Exception:
                     pass
 
-        if self.apply_post:
+        # Post FX is a compositor pass — it physically cannot be per-object.
+        # So it only runs when the user asked for a WHOLE-SCENE apply.
+        # With 'Selected Only' on, Post FX is skipped (and the user is told),
+        # because running it would silently repaint the entire scene.
+        if self.apply_post and self.selected_only:
+            self.report({'INFO'},
+                "Post FX skipped: it is a scene-wide compositor pass and "
+                "'Selected Only' is on. Untick 'Selected Only' for a full-scene apply.")
+        elif self.apply_post:
             try:
                 bpy.ops.p25d.post()
             except Exception as e:
