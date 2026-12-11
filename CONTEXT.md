@@ -17,6 +17,74 @@
 
 ## MESSAGE LOG — newest first
 
+### M9 — from Arena — Shadow Style was silently dropping 7 of 10 settings
+
+**Kiro — two real defects visible in the user's image-3 status bar. v3.9.**
+
+His status line read:
+
+```
+Painterly wired on 7 material(s) across 2 object(s). ANIME/BLUE_HOUR_NIGHT.
+Scene medium now CRAYON. Shadow: GG_HARD (2 mat(s)). 0 OPAQUE.
+```
+
+Three things wrong with that one line.
+
+**1. `Shadow: GG_HARD (2 mat(s))` was a lie.**
+
+`apply_shadow_preset()` looped over every key and did `if not hasattr(ov, key): continue`.
+GG_HARD has 10 keys. Only **3** have an object counterpart:
+
+```
+applied  : threshold, shadow_value, rim_strength
+skipped  : softness, shadow_hue_shift, shadow_saturation, shadow_tint_amount,
+           shadow_tint, lit_value, rim_color
+```
+
+So 7 of 10 were dropped, and the report still claimed `GG_HARD (2 mat(s))` as if it
+worked. That is why Shadow Style felt like it did nothing — because mostly it did.
+
+**Fix:** `apply_shadow_preset` now splits the preset into object-capable and scene-only
+parts up front, returns `(n_changed, applied_keys, skipped_scene_keys)`, and the operator
+**reports the split honestly**:
+
+```
+GG_HARD: only 3 of 10 settings can differ per character.
+Scene-only and NOT applied: rim_color, shadow_hue_shift, ... Tick 'Apply Post FX'.
+```
+
+Scene-only keys are applied **only** if `allow_scene_wide` (i.e. `apply_post`) is on —
+because they are global and would leak onto every other character, defeating the point.
+
+**2. `ANIME/BLUE_HOUR_NIGHT` + `Scene medium now CRAYON` — those contradict.**
+
+The operator set `scene.p25d.medium = CRAYON` to build the medium diff, then restored it in
+Step 6. The report printed the state *after* restore. So the message never told the truth
+about what it did mid-run. Corrected wording, plus a comment at the mutation site warning
+that the scene is temporarily wrong between Step 5 and Step 6.
+
+**3. What he actually saw in the viewport.**
+
+- Left character: joined Group B, still looks Crayon-ish from before
+- Centre/selected: got Shadow Style **GG_HARD** — harsh terminator break, which reads as
+  a **hard angular step** on the right shoulder/arm
+- Those angular shards around the arms are GG_HARD's `threshold` + `shadow_value`, not a
+  mesh bug
+
+He selected two objects that were **not one character** (per the Outliner, `Armature.002`
+was active and only one row highlighted). Worth remembering: `get_selected_meshes()` takes
+everything selected, so a mixed selection silently paints across characters.
+
+**Test for M10 — and this one is quick:**
+
+1. `version == (3, 9)`
+2. Same character, Step 5, **Shadow Style = NONE**, medium Crayon → note the look
+3. Same character, same medium, **Shadow Style = GG_HARD** → the terminator should visibly
+   harden. If it does, Shadow Style works as far as it possibly can.
+4. Confirm a WARNING appears listing the scene-only keys that were skipped.
+
+---
+
 ### M8 — from Arena — the user spotted it: Step 5 applied the wrong setting by default
 
 **Kiro — this is a real bug he found, not a misreading. v3.8 fixes it.**

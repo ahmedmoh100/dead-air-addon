@@ -250,3 +250,31 @@ Rules:
    property still fires its `update` callback.
 
 `Medium` defaults to `'OIL'` to match Painterly's own `default="OIL"`, not `'ANIME'`.
+
+---
+
+## Shadow Style only has 3 usable settings — v3.9
+
+A `SHADOW_PRESETS` entry contains two kinds of key. Of GG_HARD's 10 keys, only 3 are
+object-capable:
+
+```
+per-object  : threshold, shadow_value, rim_strength
+scene-only  : softness, shadow_hue_shift, shadow_saturation, shadow_tint_amount,
+              shadow_tint, lit_value, rim_color
+```
+
+The old `apply_shadow_preset` did `if not hasattr(ov, key): continue`, silently dropped 7 of
+10, and still reported the preset name as if it had applied. If you ever see a preset
+"doing nothing", count the keys that survive `MEDIUM_OBJECT_KEYS`.
+
+Scene-only keys are applied **only** when `allow_scene_wide=True` (wired to `apply_post`),
+because they are global and would leak onto every other character.
+
+**Also — `get_selected_meshes()` takes everything selected.** If the user has two objects
+selected that belong to different characters, Step 5 paints both. Do not assume a selection
+is one character.
+
+**Report honestly:** `apply_shadow_preset` returns
+`(n_objects_changed, applied_keys, skipped_scene_keys)`. Use all three. Never print a preset
+name as a success when most of it was skipped.

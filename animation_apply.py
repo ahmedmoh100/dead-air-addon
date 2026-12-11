@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (3, 8),
+    "version": (3, 9),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -691,18 +691,36 @@ MEDIUM_OBJECT_KEYS = (
 )
 
 
-def apply_shadow_preset(objects, preset_key):
-    """Write a shadow style into the per-OBJECT override.
+def apply_shadow_preset(objects, preset_key, allow_scene_wide=False):
+    """Apply a Shadow Style — honestly, splitting per-character from scene-wide.
 
-    NOTE: this used to write the "P25D Fallback <prop>" nodes inside the node
-    group. Those are the baked fallbacks that the shader only reads when
-    scene.p25d.alive == 0 (add-on missing) — see toon.py _fallback(). Writing
-    them had no visible effect. The live path is the OBJECT attribute
-    "p25d_obj.<prop>" gated by "p25d_obj.use_override".
+    A Shadow Style is NOT one thing. Each preset in SHADOW_PRESETS contains two
+    kinds of key, and only 9 keys in all of Painterly can be per-object
+    (see MEDIUM_OBJECT_KEYS / toon.SETTINGS):
+
+        per-object  : threshold, shadow_value, rim_strength, ...
+        scene-only  : shadow_tint, shadow_tint_amount, shadow_hue_shift,
+                      shadow_saturation, lit_value, rim_color, softness
+
+    The old version looped over every key and did `if not hasattr(ov, key):
+    continue`, so 7 of GG_HARD's 10 keys were silently dropped while the report
+    still said "GG_HARD (2 mat(s))" as if it had worked. That is why Shadow
+    Style looked like it did nothing.
+
+    Writing the scene-only keys would work, but they are GLOBAL: they would leak
+    onto every character, including ones with their own override, which defeats
+    the whole point. So they are reported, not applied, unless the caller
+    explicitly opts in with allow_scene_wide=True.
+
+    Returns (n_objects_changed, applied_keys, skipped_scene_keys).
     """
     if preset_key == 'NONE' or preset_key not in SHADOW_PRESETS:
-        return 0
+        return 0, [], []
+
     data = SHADOW_PRESETS[preset_key]
+    obj_part = {k: v for k, v in data.items() if k in MEDIUM_OBJECT_KEYS}
+    scene_part = {k: v for k, v in data.items() if k not in MEDIUM_OBJECT_KEYS}
+
     changed = 0
     for obj in objects:
         if not obj or obj.type != 'MESH':
@@ -711,7 +729,7 @@ def apply_shadow_preset(objects, preset_key):
             continue
         ov = obj.p25d_obj
         hit = False
-        for key, val in data.items():
+        for key, val in obj_part.items():
             if not hasattr(ov, key):
                 continue
             try:
@@ -724,11 +742,26 @@ def apply_shadow_preset(objects, preset_key):
                 pass
         if hit:
             try:
+                # _seeded MUST come first: otherwise _upd_use_override reseeds
+                # the object from the scene and wipes the values just written.
+                ov['_seeded'] = True
                 ov.use_override = True
             except Exception:
                 pass
             changed += 1
-    return changed
+
+    if allow_scene_wide and scene_part:
+        s25d = getattr(bpy.context.scene, 'p25d', None)
+        if s25d:
+            for key, val in scene_part.items():
+                if not hasattr(s25d, key):
+                    continue
+                try:
+                    setattr(s25d, key, tuple(val)[:3] if hasattr(val, '__len__') else float(val))
+                except Exception:
+                    pass
+
+    return changed, sorted(obj_part), sorted(scene_part)
 
 
 class DA_OT_Painterly(Operator):
@@ -1067,7 +1100,13 @@ class DA_OT_Painterly(Operator):
             except Exception:
                 pass
 
-            # 2. medium — this is what actually builds the medium diff
+            # 2. medium — this is what actually builds the medium diff.
+            #
+            # This MUTATES THE SCENE. It is restored in Step 6, but between here
+            # and there the scene temporarily reads the character's medium, so
+            # any render/refresh in that window sees the wrong look. It also
+            # means every character without its own p25d_obj override silently
+            # ends up looking like whichever character was painted last.
             try:
                 p25d_scene.medium = p25d_medium_key
             except Exception:
@@ -1132,7 +1171,16 @@ class DA_OT_Painterly(Operator):
 
         # Shadow Style LAST — it writes the same p25d_obj keys as the medium,
         # so applying it before the medium would let the medium overwrite it.
-        shadow_changed = apply_shadow_preset(objects, self.shadow_style)
+        shadow_changed, sh_obj, sh_scene = apply_shadow_preset(
+            objects, self.shadow_style, allow_scene_wide=self.apply_post)
+
+        if sh_scene and not self.apply_post:
+            self.report({'WARNING'},
+                f"{self.shadow_style}: only {len(sh_obj)} of "
+                f"{len(sh_obj) + len(sh_scene)} settings can differ per character. "
+                f"Scene-only and NOT applied: {', '.join(sh_scene)}. "
+                f"Tick 'Apply Post FX' to apply them scene-wide."
+            )
 
         # Re-assert the gate: apply_shadow_preset also touches p25d_obj, and a
         # lost use_override silently reverts the character to the scene look.
@@ -1157,7 +1205,10 @@ class DA_OT_Painterly(Operator):
         self.report({'INFO'},
             f"Painterly wired on {done} material(s) across {len(objects)} object(s). "
             f"{self.medium}/{self.preset}. Scene medium now {p25d_scene.medium}. "
-            f"Shadow: {self.shadow_style} ({shadow_changed} mat(s)). {force_opaque(objects)} OPAQUE."
+            f"Shadow {self.shadow_style}: {len(sh_obj)} per-object key(s) on "
+            f"{shadow_changed} obj(s)"
+            + (f", {len(sh_scene)} scene-wide skipped" if sh_scene else "")
+            + f". {force_opaque(objects)} OPAQUE."
         )
         return {'FINISHED'}
 
