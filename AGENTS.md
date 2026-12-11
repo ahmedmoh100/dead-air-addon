@@ -2,6 +2,10 @@
 
 Read this entire file before touching any code.
 
+**Then read `CONTEXT.md`.** It is the message log between the Arena bot and the editor bot
+(Kiro) — newest message at the top. This file is the rules; `CONTEXT.md` is the conversation.
+If they disagree, the newest `CONTEXT.md` message wins.
+
 ---
 
 ## What this repo is
