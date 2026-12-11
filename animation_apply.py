@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 7),
+    "version": (4, 8),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -1140,15 +1140,12 @@ class DA_OT_Painterly(Operator):
         #                          character is what made looks "stick").
         #   selected_only=False -> full scene apply: mirror Painterly's targets(),
         #                          set the look, release stale overrides.
-        if not self.selected_only:
-            # Painterly's own target list, so scope semantics are identical.
-            try:
-                from bl_ext.user_default.painterly_25d import autosetup as _p25d_auto
-                scene_objects = [o for o in _p25d_auto.targets(context, "ALL")
-                                 if o.type == 'MESH']
-            except Exception:
-                scene_objects = [o for o in context.scene.objects if o.type == 'MESH']
-
+        # NOTE: this used to build a `scene_objects` list via
+        # autosetup.targets(context, "ALL") ... and never use it. Removed in v4.8.
+        # Scope acts in exactly ONE place in Step 5: the `for obj in objects` loop
+        # in Step 4b, where `objects` comes from get_target_meshes(context, scope).
+        # The look write below is deliberately NOT scoped.
+        #
         # ALWAYS write the look, scoped or not — exactly like Painterly's
         # P25D_OT_all, which has no special case:
         #
@@ -1193,8 +1190,7 @@ class DA_OT_Painterly(Operator):
                 except Exception:
                     pass
 
-        # A SCOPED apply pins nothing. `live` stays empty on purpose.
-        live = {}
+        # A SCOPED apply pins nothing — no p25d_obj writes here, by design.
 
         # Tag what each in-scope object was painted with. No p25d_obj writes:
         # pinning a character is what made looks "stick" and resist later changes.
@@ -1249,11 +1245,30 @@ class DA_OT_Painterly(Operator):
                     f"{len(sh_obj) + len(sh_scene)} settings are per-object. "
                     f"Scene-only, not applied: {', '.join(sh_scene)}.")
 
+        # ── Post FX: run it, then CHECK it actually landed ───────────────────
+        # This used to be a bare try/except. If p25d.post() silently did nothing,
+        # Step 5 reported success while the render had no paper/grain/dots at all —
+        # and the user had no way to tell. Verify and say what we found.
+        post_state = "off"
+        post_nodes = 0
         if self.apply_post:
             try:
                 bpy.ops.p25d.post()
             except Exception as e:
                 self.report({'WARNING'}, f"p25d.post warning: {e}")
+            try:
+                ng = context.scene.compositing_node_group
+                post_nodes = len(ng.nodes) if ng else 0
+                if ng and context.scene.render.use_compositing and post_nodes > 0:
+                    post_state = f"ON ({post_nodes} nodes)"
+                elif ng and post_nodes > 0:
+                    post_state = f"built ({post_nodes} nodes) but use_compositing is OFF"
+                else:
+                    post_state = "NOT BUILT"
+            except Exception as e:
+                post_state = f"unknown ({e})"
+        else:
+            post_state = "skipped (Post FX unticked)"
 
         if done == 0:
             self.report({'ERROR'}, "Painterly toonify failed on all selected materials — scene restored, nothing changed.")
@@ -1273,7 +1288,8 @@ class DA_OT_Painterly(Operator):
             f"Look -> scene.p25d.{p25d_scene.medium}/{p25d_scene.preset} "
             f"(the look is scene-wide, so any other already-painterly object picks it up too"
             + (f": {', '.join(already[:4])}" if already else "")
-            + "). Objects never toonified stay untouched."
+            + f"). Post FX: {post_state}. "
+            + "Check the look with F12 — the viewport does not show the compositor."
         )
         return {'FINISHED'}
 

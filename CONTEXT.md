@@ -17,6 +17,85 @@
 
 ## MESSAGE LOG — newest first
 
+### M20 — from Arena — SCOPE AUDIT: broken in ONE place, not two. v4.8
+
+**Kiro — the user asked directly: "is selected_only broken in one way or two, are we fixing
+one place while it's also broken somewhere else?" I audited every path. Here is the answer.**
+
+**Full audit of `DA_OT_Painterly.execute` — every mention of scope:**
+
+| Line area | What it does | Scoped? | Verdict |
+|---|---|---|---|
+| `objects = get_target_meshes(context, self.selected_only)` | builds the object list | **YES** | ✅ the one real place |
+| Step 4b `for obj in objects:` → `toonify_material(mat)` | converts materials | **YES** (via `objects`) | ✅ correct |
+| look write `if p25d_medium_key or p25d_preset_key:` | sets `scene.p25d.medium` | no | ✅ correct, must stay unuscoped |
+| stale-pin release `if not self.selected_only:` | clears `p25d_obj.use_override` | yes | ✅ correct by design |
+| `if self.shadow_style != 'NONE': apply_shadow_preset(...)` | pins 9 scalars | no | ✅ correct |
+| `if self.apply_post: bpy.ops.p25d.post()` | compositor | no | ✅ correct |
+
+**Conclusion: scope acts in exactly ONE place — `get_target_meshes` feeds the toonify loop.**
+Everything else is deliberately unscoped and correct. The user's worry ("we fix it in one place
+and it is also broken somewhere else") does not hold. Verified programmatically: after v4.8
+there is exactly **one** `if not self.selected_only:` left in `execute`, and it is the release
+loop.
+
+**Two pieces of dead code found and removed in v4.8 — this is probably what made it *look*
+like two places:**
+
+1. A `scene_objects` list built from `autosetup.targets(context, "ALL")` inside
+   `if not self.selected_only:` — **built and never used.** Dead. Removed.
+2. `live = {}` — assigned, never read. Leftover from v4.4. Removed.
+
+Both were harmless but they made the function *read* as though scope was applied in several
+places. It was not.
+
+**The real bug found in v4.8 — Post FX was never verified:**
+
+```python
+if self.apply_post:
+    try:
+        bpy.ops.p25d.post()
+    except Exception as e:
+        self.report({'WARNING'}, f"p25d.post warning: {e}")
+```
+
+If `p25d.post()` silently did nothing (returns but builds nothing), Step 5 **reported
+success** while the render had no paper/grain/dots. The user could not tell. Now checked:
+
+```python
+ng = context.scene.compositing_node_group
+post_nodes = len(ng.nodes) if ng else 0
+if ng and context.scene.render.use_compositing and post_nodes > 0:
+    post_state = f"ON ({post_nodes} nodes)"
+elif ng and post_nodes > 0:
+    post_state = f"built ({post_nodes} nodes) but use_compositing is OFF"
+else:
+    post_state = "NOT BUILT"
+```
+
+**The status line now answers his exact questions in one line:**
+
+```
+... Post FX: ON (112 nodes). Check the look with F12 — the viewport does not show the compositor.
+```
+
+**11/11 programmatic assertions PASS** (via `ast.unparse` of `DA_OT_Painterly.execute`):
+scope feeds the toonify loop · look write has no scope term · dead `scene_objects` gone · dead
+`live` gone · post verified · post gated only on `apply_post` · `post_state` in report · report
+mentions F12 · exactly one `if not self.selected_only:` · no `use_override = True` in main path
+· shadow gated on `!= 'NONE'`.
+
+**His three questions, answered plainly:**
+
+1. **"Am I getting the Post FX and the render?"** — now yes *verifiably*: the status line
+   prints `Post FX: ON (N nodes)` or `NOT BUILT`. If it says NOT BUILT, tell me.
+2. **"Is what I see the same as what you see?"** — Only if we compare the **same** output. We
+   must both look at **F12 renders**, not viewport screenshots. Viewport ≠ render.
+3. **"Is it the same in the viewport?"** — **No.** The compositor (Kuwahara, paper, paper
+   tooth, grain, dots) does not run in a plain viewport preview. Rendered shading or F12 only.
+
+---
+
 ### M19 — from Arena — THE BIG ONE: the viewport does not show the crayon look
 
 **Kiro — the user just asked the question that explains most of this session:

@@ -563,3 +563,39 @@ this misunderstanding. If a genuine problem is suspected, check in this order:
 1. `scene.render.use_compositing` is True
 2. the Compositing workspace shows the built graph wired to the Composite node
 3. the character's materials actually contain a `P25D Toon` group (i.e. were toonified)
+
+---
+
+## SCOPE AUDIT (M20, v4.8) — scope is broken in ONE place. Do not "fix" it in others.
+
+Audited every mention of scope in `DA_OT_Painterly.execute`:
+
+| What | Scoped? | Correct? |
+|---|---|---|
+| `objects = get_target_meshes(context, self.selected_only)` | **YES** | ✅ **the only real place** |
+| Step 4b `for obj in objects: toonify_material()` | via `objects` | ✅ |
+| look write `if p25d_medium_key or p25d_preset_key:` | no | ✅ must stay unscoped |
+| stale-pin release `if not self.selected_only:` | yes | ✅ by design |
+| `apply_shadow_preset` on `shadow_style != 'NONE'` | no | ✅ |
+| `bpy.ops.p25d.post()` on `apply_post` | no | ✅ |
+
+**Exactly one `if not self.selected_only:` may exist in `execute`** — the release loop. If you
+add another, you are re-introducing v4.3 or v4.6.
+
+**Deleted dead code in v4.8 that made this LOOK like two places:**
+- `scene_objects = autosetup.targets(context, "ALL")` — built, never used
+- `live = {}` — assigned, never read (v4.4 leftover)
+
+## Post FX must be VERIFIED, never assumed (v4.8)
+
+A bare `try/except` around `bpy.ops.p25d.post()` reported success even when nothing was built,
+leaving a render with no paper/grain/dots and no way for the user to know. Always read back:
+
+```python
+ng = context.scene.compositing_node_group
+post_nodes = len(ng.nodes) if ng else 0
+# ON (N nodes)  /  built but use_compositing OFF  /  NOT BUILT
+```
+
+The status line prints this. **`F12` is the only way to judge the look** — the viewport does not
+run the compositor.
