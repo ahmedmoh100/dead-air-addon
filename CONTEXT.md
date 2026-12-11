@@ -17,6 +17,65 @@
 
 ## MESSAGE LOG — newest first
 
+### M21 — from Arena — HOW I VERIFIED IT (honest answer) + deep audit. v4.9
+
+**The user asked the right question: "how did you make sure Selected Only and the Post FX
+box are fixed?" Below is the honest breakdown, because the previous answer overstated things.**
+
+**What I had actually done for v4.7/v4.8: STATIC checks only.** I parsed the file and asserted
+on the syntax tree. That proves *what the code says*. It does **not** prove the operator runs
+in Blender, that `p25d.post()` succeeds, or that the checkbox text matches behaviour. I have
+no Blender here. **The only runtime proof is his F12 + status line.** Say that plainly.
+
+**Two real bugs found by this audit (both user-visible):**
+
+1. **The Post FX checkbox description was lying.** It still said *"It only runs when 'Selected
+   Only' is unticked. Skipped otherwise."* — false since v4.5. The label was also
+   `"Post FX (whole scene only)"`. **He ticks a box whose text tells him it will be skipped.**
+   Fixed: label `"Post FX"`, description says it runs regardless of scope.
+
+2. **`get_target_meshes` did not mirror Painterly.** It hand-rolled the list:
+   ```python
+   if selected_only: return [o for o in context.selected_objects if o.type == 'MESH']
+   return [o for o in context.scene.objects if o.type == 'MESH']
+   ```
+   Painterly's real `targets()` differs in three ways, and I proved it by **running Painterly's
+   actual `autosetup.py`** against fake objects (`tools/audit_scope_vs_painterly.py`):
+   - it shades `MESH/CURVE/FONT/SURFACE`, we only did MESH
+   - it walks into **collection instances** via `_expand()`, we ignored them
+   - it **skips `o.hide_render`** objects, we did not
+   - it **skips objects tagged `p25d_skip`**, we did not ← **this is the one that matters**
+
+   **Measured divergence on a test scene:**
+   ```
+   scope SELECTED: only-old=['SkippedMesh']  only-new=-
+   scope ALL     : only-old=['SkippedMesh']  only-new=-
+   ```
+   So if a character is tagged `p25d_skip`, v4.8 would toonify it while Painterly would not.
+   That is a genuine way "Selected Only" could look like it does not respect Painterly's own
+   exclusions. v4.9 delegates to `autosetup.targets(context, scope)` instead.
+
+**Also noted, deliberately NOT changed:** `p25d_scene.only_selected = True` is set in Step 4
+and restored at the end. It is set only during `toonify_material()`, which does not read it.
+Harmless. Left alone rather than churning the file.
+
+**New permanent tooling — this is the answer to "how do you know":**
+
+| File | What it does |
+|---|---|
+| `tools/verify_step5.py` | 23 structural assertions on Step 5. **23/23 PASS.** Covers scope gating, look-write not gated, Post FX read-back, no `p25d_obj` in main path, the crashing-operator ban, the v4.1 regression, and **that the UI text does not lie**. |
+| `tools/audit_scope_vs_painterly.py` | Runs Painterly's **real** `targets()` against fake objects and diffs it against ours. Proves scope equality. |
+
+**Kiro — fresh session, start here:** `python3 tools/verify_step5.py` must print 23/23. If you
+change Step 5 and that number drops, you broke something. Both scripts are in the repo.
+
+**What is still NOT proven, only the user can prove it:**
+1. that `p25d.post()` builds the compositor on **Enso Engine 1.2.1** (the status line now says so)
+2. that the F12 render shows paper/grain/dots (his eyes)
+3. that a scoped apply leaves unselected characters alone (his F12)
+
+---
+
 ### M20 — from Arena — SCOPE AUDIT: broken in ONE place, not two. v4.8
 
 **Kiro — the user asked directly: "is selected_only broken in one way or two, are we fixing

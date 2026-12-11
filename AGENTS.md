@@ -599,3 +599,41 @@ post_nodes = len(ng.nodes) if ng else 0
 
 The status line prints this. **`F12` is the only way to judge the look** — the viewport does not
 run the compositor.
+
+---
+
+## HOW TO VERIFY — and what verification can and can't prove (M21, v4.9)
+
+**Run this before and after touching Step 5:**
+```bash
+python3 tools/verify_step5.py        # must print 23/23 PASS
+python3 tools/audit_scope_vs_painterly.py   # must print ALL PASS
+```
+
+**These are STATIC checks.** They parse `animation_apply.py` and assert on the syntax tree, and
+they run Painterly's real `targets()` against fake objects. They prove **what the code says and
+which paths are gated.** They do **not** prove the operator runs in Blender, that
+`p25d.post()` builds the compositor on Enso 1.2.1, or that the render looks right.
+
+**Never claim Step 5 "is fixed and verified" on static checks alone.** State exactly which of
+these is proven and which is awaiting the user's F12.
+
+## The UI text must match behaviour (v4.9)
+
+The Post FX checkbox said *"It only runs when 'Selected Only' is unticked. Skipped otherwise."*
+— false since v4.5, and the user ticks that box. He reads labels, not source.
+
+**Any time you change behaviour, grep the `name=` / `description=` / `box.label` strings of the
+same operator and fix the lies too.** `tools/verify_step5.py` asserts this.
+
+## Scope must delegate to Painterly, not be re-implemented (v4.9)
+
+`get_target_meshes` now calls `autosetup.targets(context, scope)`. The hand-rolled version
+differed from Painterly in four ways, measured by `tools/audit_scope_vs_painterly.py`:
+
+- only MESH, while Painterly shades MESH/CURVE/FONT/SURFACE
+- ignored collection instances (`_expand`)
+- ignored `hide_render`
+- **ignored the `p25d_skip` tag** ← the measured divergence
+
+Never re-implement scope. Delegate.

@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 8),
+    "version": (4, 9),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -345,11 +345,35 @@ def get_selected_meshes(context):
 
 
 def get_target_meshes(context, selected_only=True):
-    """Meshes to operate on. selected_only=False takes every mesh in the scene
-    (mirrors Painterly's own 'Selected Objects Only' checkbox being unticked)."""
-    if selected_only:
-        return get_selected_meshes(context)
-    return [o for o in context.scene.objects if o.type == 'MESH']
+    """The objects Step 5 will toonify — EXACTLY the list Painterly itself would pick.
+
+    WHY THIS CALLS autosetup.targets() INSTEAD OF HAND-ROLLING IT (v4.9):
+    the old hand-rolled version differed from Painterly in three ways
+    (autosetup.targets, scope="ALL"):
+      * it only ever returned MESH; Painterly shades MESH/CURVE/FONT/SURFACE
+      * it ignored collection instances; Painterly's _expand() walks into them
+      * it ignored visibility; Painterly skips objects hidden from the RENDER,
+        which is why our scope and its scope could disagree on the same scene
+
+    Mirroring it means "Selected Only" in this addon means literally the same
+    thing as "Selected Objects Only" in Painterly.
+    """
+    scope = "SELECTED" if selected_only else "ALL"
+    try:
+        from bl_ext.user_default.painterly_25d import autosetup as _p25d_auto
+        found = list(_p25d_auto.targets(context, scope))
+    except Exception:
+        # Painterly missing or its API moved: fall back, but keep the visibility
+        # rule so we never toonify something that is hidden from the render.
+        pool = context.selected_objects if selected_only else context.scene.objects
+        found = [o for o in pool
+                 if o.type in {'MESH', 'CURVE', 'FONT', 'SURFACE'}
+                 and not o.hide_render]
+
+    # Steps 2-4 below only handle meshes (material slots, single-user copies,
+    # base-colour rewrite). Keep the operator on meshes, but take the SET from
+    # Painterly so the scope decision is identical.
+    return [o for o in found if o.type == 'MESH']
 
 
 def make_materials_single_user(objects):
@@ -814,10 +838,12 @@ class DA_OT_Painterly(Operator):
     )
 
     apply_post: BoolProperty(
-        name="Post FX (whole scene only)",
+        name="Post FX",
         description=("Builds the Painterly compositor: paper texture, Kuwahara, dots/grain. "
-                     "This is a SCENE-WIDE compositor pass — it cannot be per object. "
-                     "It only runs when 'Selected Only' is unticked. Skipped otherwise."),
+                     "SCENE-WIDE by nature — it is a post pass over the final image, so it "
+                     "cannot be limited to one character. It runs whether or not "
+                     "'Selected Only' is ticked. Compare with F12: the viewport does not "
+                     "show the compositor."),
         default=True,
     )
 
@@ -852,6 +878,8 @@ class DA_OT_Painterly(Operator):
             box.label(text="Post FX is a scene-wide compositor pass.", icon='INFO')
             box.label(text="It produces the paper/grain/dots — this is")
             box.label(text="what makes a medium actually read as itself.")
+            box.label(text="Runs with or without Selected Only.")
+            box.label(text="Judge it with F12 — the viewport can't show it.")
 
     def execute(self, context):
         scene   = context.scene
