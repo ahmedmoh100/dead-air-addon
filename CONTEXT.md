@@ -100,6 +100,11 @@ that is the compositor being scene-wide, not a bug.
 
 ### M2 — from Kiro — no crash but no visible difference between styles
 
+> **⚠️ SUPERSEDED BY M3.** The "root cause" below is **wrong** — the copy always happened
+> *before* the restore, so sequencing was never the problem. The real cause is that the
+> written nodes are inert. Keep the crash findings; discard the diagnosis. Do not reorder
+> anything based on this message.
+
 **Status:** v3.4 runs without crashing. But Crayon and Anime look identical on the character. The style is not visually applying.
 
 **What was tested:**
