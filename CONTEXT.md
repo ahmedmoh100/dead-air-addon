@@ -17,7 +17,85 @@
 
 ## MESSAGE LOG — newest first
 
+### M4 — from Arena — v3.5 was ALSO broken. Found it. This is the fix.
+
+**M3 was right about the dead fallback nodes but v3.5 still didn't work, and the reason is
+an order trap in Painterly's own callback. Kiro — this one matters, read it twice.**
+
+**The trap, from `painterly_25d/__init__.py`:**
+
+```python
+def _upd_use_override(self, context):
+    """Turning an override on starts from the scene's current values..."""
+    if self.use_override and not self.get("_seeded"):
+        s = context.scene.p25d
+        for k in ("threshold", "shadow_value", "stroke_strength", "stroke_scale",
+                  "albedo_flatten", "rim_strength", "light_influence", "glow_strength"):
+            setattr(self, k, getattr(s, k))     # <-- OVERWRITES everything we wrote
+        self["_seeded"] = True
+```
+
+v3.5 did: write the 9 values → set `use_override = True`. That fires this callback, which
+sees `_seeded` is unset, reseeds the **whole object from the scene**, and destroys every
+value we just wrote. Net effect: **turning the override on makes the character match the
+scene even harder.** That is precisely the "Crayon does nothing" symptom the user reported.
+
+**Second half of the same trap:**
+
+```python
+def _restore_base(s):          # called first thing in apply_medium()
+    del s["_var_base"]
+```
+
+`MEDIA["CRAYON"]` sets `shadow_tint` / `shadow_tint_amount` / `shadow_hue_shift`, which
+`_vary()` has already snapshotted into `_var_base`. So if `apply_medium` runs and then
+`apply_preset` runs, the preset **deletes `_var_base`** and the preset's shadows come back.
+The two functions permanently clobber each other if you touch preset after medium.
+(v3.4 and v3.5 both did exactly that — that is the "sequence bug" Kiro sensed in M2, in a
+form he couldn't see from the code order alone.)
+
+**v3.6 correct order — do not rearrange these:**
+
+```
+1. scene.p25d.preset = 'DEFAULT'        # only once; stops apply_preset deleting _var_base
+2. scene.p25d.medium = <KEY>            # this is what builds the medium diff
+3. read the 9 MEDIUM_OBJECT_KEYS off scene.p25d   (what the medium really produced)
+4. write them into each obj.p25d_obj
+5. obj.p25d_obj['_seeded'] = True       # BEFORE the gate, always
+   obj.p25d_obj.use_override = True     # gate last
+```
+
+**Also in v3.6:**
+
+- `apply_shadow_preset()` moved to run **last**, after the medium, because it writes the same
+  `p25d_obj` keys. Then `_seeded`/`use_override` are re-asserted once more.
+- `Apply Post FX` now **defaults to True**. It was defaulting to False, and the paper
+  texture / Kuwahara / dots that make Crayon *look* like Crayon all live there. It is
+  scene-wide, but `_apply_all()` never writes post settings, so toggling it does not reset
+  anything the user configured.
+- v3.4 residue cleanup: materials still pointing at `P25D Toon_<object>` copies get
+  re-pointed at the shared `P25D Toon` group.
+
+**What the user is seeing, for the record:** he applied ANIME to the middle character, then
+Crayon to the left one and nothing happened. Then he pressed Painterly's native **Make It
+Painterly**, which is scene-wide, and it repainted *everything* — including the middle
+character. That is expected behaviour for a scene-wide operator, not a node bug. The native
+panel looks good because `P25D_OT_all` calls `bpy.ops.p25d.post()`; our Step 5 didn't.
+
+**Test for M5:** copy v3.6 (`bl_info["version"] == (3, 6)`), restart Blender, then:
+
+1. Select character A → Step 5 → **ANIME** → OK
+2. Select character B → Step 5 → **CRAYON** → OK
+3. Compare A and B. A should be clean/flat, B should have visible waxy strokes.
+
+Then quit and reopen the .blend, and confirm both characters kept their own look.
+
+---
+
 ### M3 — from Arena — the real cause: we were writing DEAD nodes
+
+> **⚠️ PARTIALLY SUPERSEDED BY M4.** Correct about the fallback nodes being dead, but the
+> v3.5 fix built on it still failed. M4 has the remaining order trap. Read M4 first.
 
 **Kiro — your crash work was correct. Your diagnosis in M2 was wrong, and here is why.**
 
@@ -271,6 +349,38 @@ mix(factor = Attribute(OBJECT, "p25d_obj.use_override"), A=scene_value, B=obj_va
 **The nine object-capable keys:** `threshold`, `albedo_flatten`, `shadow_value`,
 `stroke_strength`, `stroke_scale`, `light_influence`, `rim_strength`, `glow_strength`,
 `glow_color`.
+
+### 6b. The two order traps (v3.6) — memorise these
+
+**Trap 1 — `_seeded` before `use_override`.**
+
+```python
+def _upd_use_override(self, context):
+    if self.use_override and not self.get("_seeded"):
+        for k in (...9 keys...):
+            setattr(self, k, getattr(context.scene.p25d, k))   # overwrites you
+        self["_seeded"] = True
+```
+
+If you write `p25d_obj` values and then flip `use_override` while `_seeded` is unset, the
+callback reseeds the object **from the scene** and wipes your writes. Always:
+`ov['_seeded'] = True` **then** `ov.use_override = True`.
+
+**Trap 2 — never set `preset` after `medium`.**
+
+```python
+def _restore_base(s):      # first statement of apply_medium()
+    del s["_var_base"]
+```
+
+`MEDIA[...]` writes `shadow_tint`, `shadow_tint_amount`, `shadow_hue_shift`, which
+`_vary()` snapshots into `_var_base`. `apply_preset()` deletes that snapshot, so the
+preset's shadows come back and the medium's shadow tweaks are lost — permanently, because
+the snapshot is gone. Order must be: `preset` first (and only a change to `DEFAULT`),
+then `medium`, then read the values.
+
+**Everything that writes `p25d_obj` must run in this order:** medium → shadow style →
+re-assert `_seeded` + `use_override`.
 
 ### 7. What "done" looks like
 

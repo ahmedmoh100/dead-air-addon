@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (3, 5),
+    "version": (3, 6),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -604,6 +604,17 @@ SHADOW_PRESETS = {
     },
 }
 
+# The nine settings that have a per-OBJECT counterpart, from painterly_25d's
+# toon.py SETTINGS table (the ones with a non-None second element). These are
+# the ONLY values that can differ between characters. Everything else in a
+# "medium" is either scene-wide or compositor-side.
+MEDIUM_OBJECT_KEYS = (
+    'threshold', 'albedo_flatten', 'shadow_value', 'stroke_strength',
+    'stroke_scale', 'light_influence', 'rim_strength', 'glow_strength',
+    'glow_color',
+)
+
+
 def apply_shadow_preset(objects, preset_key):
     """Write a shadow style into the per-OBJECT override.
 
@@ -676,8 +687,11 @@ class DA_OT_Painterly(Operator):
 
     apply_post: BoolProperty(
         name="Apply Post FX (scene-wide)",
-        description="Applies Painterly compositor effects to the WHOLE scene.",
-        default=False,
+        description=("Builds the Painterly compositor pass: paper texture, Kuwahara "
+                     "painting, dots/grain. These are what make Crayon read as Crayon. "
+                     "They are SCENE-WIDE, so every character shares them. Safe to "
+                     "leave on — Step 5 does not reset post settings."),
+        default=True,
     )
 
     shadow_style: EnumProperty(
@@ -797,9 +811,11 @@ class DA_OT_Painterly(Operator):
                 if mat and mat.users > 1 and not is_outline_mat(mat):
                     obj.material_slots[i].material = mat.copy()
 
-        # ── Step 4: Apply medium/preset to scene ─────────────────────────────
-        p25d_scene.medium        = p25d_medium_key
-        p25d_scene.preset        = p25d_preset_key
+        # ── Step 4: Scene setup for toonify ──────────────────────────────────
+        # NOTE: medium/preset are NOT written here any more. They are applied
+        # in Step 5 in a specific order (preset DEFAULT, then medium) because
+        # apply_preset() deletes the _var_base that apply_medium() builds. See
+        # the long comment in Step 5.
         p25d_scene.only_selected = True
         try:
             p25d_scene.outline_enable = False
@@ -893,6 +909,26 @@ class DA_OT_Painterly(Operator):
         if failed:
             self.report({'WARNING'}, "Painterly skipped: " + "; ".join(failed[:3]))
 
+        # Clean up v3.4 residue: that version pointed materials at per-object
+        # copies called "P25D Toon_<object>". The copies are harmless (their
+        # fallback nodes are ignored) but they are dead weight and they make
+        # the node tree confusing. Point everything back at the shared group.
+        shared_group = bpy.data.node_groups.get('P25D Toon')
+        if shared_group:
+            for obj in objects:
+                for slot in obj.material_slots:
+                    mat = slot.material
+                    if not mat or not mat.node_tree or is_outline_mat(mat):
+                        continue
+                    for n in mat.node_tree.nodes:
+                        if (n.type == 'GROUP' and n.node_tree
+                                and n.node_tree.name.startswith('P25D Toon_')
+                                and 'P25D Toon' in n.node_tree.name):
+                            try:
+                                n.node_tree = shared_group
+                            except Exception:
+                                pass
+
         # ── Step 5: Lock the medium per character ─────────────────────────────
         # READ THIS BEFORE CHANGING ANYTHING HERE.
         #
@@ -912,21 +948,78 @@ class DA_OT_Painterly(Operator):
         # That is the real reason every medium looked identical.
         #
         # The only per-character lever is the OBJECT attribute
-        # "p25d_obj.<prop>", gated by the float "p25d_obj.use_override".
-        # Set the values first, then raise the gate.
+        # "p25d_obj.<prop>", gated by "p25d_obj.use_override".
+        #
+        # ORDER TRAP — this cost us a version. From painterly_25d/__init__.py:
+        #
+        #     def _upd_use_override(self, context):
+        #         if self.use_override and not self.get("_seeded"):
+        #             s = context.scene.p25d
+        #             for k in ("threshold", "shadow_value", "stroke_strength", ...):
+        #                 setattr(self, k, getattr(s, k))   # <-- CLOBBERS us
+        #             self["_seeded"] = True
+        #
+        # So flipping use_override on first seeds the object FROM THE SCENE and
+        # overwrites every value we just wrote. Turning it on therefore makes the
+        # character look MORE like the scene, not less. That is exactly the
+        # "Crayon does nothing" symptom.
+        #
+        # The other half of the trap:
+        #     def _restore_base(s):  # in apply_medium()
+        #         del s["_var_base"]
+        # and the MEDIA dict sets shadow_tint/shadow_tint_amount/shadow_hue_shift,
+        # which _vary() has ALREADY snapshotted into _var_base. So
+        # scene.p25d.medium = "CRAYON" then apply_preset() DELETES _var_base and
+        # the preset's shadows come back — the two clobber each other permanently.
+        #
+        # Correct order:
+        #   1. preset = DEFAULT  (only once, so apply_preset cannot delete _var_base)
+        #   2. medium = KEY      (diff builds _var_base and applies the medium)
+        #   3. snapshot the 9 object-capable keys we actually want
+        #   4. write them into each obj.p25d_obj
+        #   5. force _seeded = True, THEN use_override = True
         overrides = MEDIUM_OVERRIDES.get(p25d_medium_key, MEDIUM_OVERRIDES['ANIME'])
 
+        # 1. preset — harmless once, and the only way apply_preset stays neutral
+        try:
+            if p25d_scene.preset != 'DEFAULT':
+                p25d_scene.preset = 'DEFAULT'
+        except Exception:
+            pass
+
+        # 2. medium — this is what actually builds the medium diff
+        try:
+            p25d_scene.medium = p25d_medium_key
+        except Exception:
+            pass
+
+        # 3. snapshot what the medium really produced (falls back to our table)
+        live = {}
+        for k in MEDIUM_OBJECT_KEYS:
+            if hasattr(p25d_scene, k):
+                try:
+                    val = getattr(p25d_scene, k)
+                    live[k] = tuple(val) if hasattr(val, '__len__') else float(val)
+                except Exception:
+                    pass
+        if not live:
+            live = dict(overrides)
+
+        # 4+5. stamp each character, gate last
         for obj in objects:
             if not hasattr(obj, 'p25d_obj'):
                 continue
             ov = obj.p25d_obj
-            for k, v in overrides.items():
+            for k, v in live.items():
                 try:
                     if hasattr(ov, k):
                         setattr(ov, k, v)
                 except Exception:
                     pass
+            # must be set BEFORE use_override, or _upd_use_override reseeds
+            # the whole object from the scene and wipes the block above
             try:
+                ov['_seeded'] = True
                 ov.use_override = True
             except Exception:
                 pass
@@ -952,13 +1045,25 @@ class DA_OT_Painterly(Operator):
         p25d_scene.medium = saved_medium
         p25d_scene.preset = saved_preset
 
+        # Shadow Style LAST — it writes the same p25d_obj keys as the medium,
+        # so applying it before the medium would let the medium overwrite it.
+        shadow_changed = apply_shadow_preset(objects, self.shadow_style)
+
+        # Re-assert the gate: apply_shadow_preset also touches p25d_obj, and a
+        # lost use_override silently reverts the character to the scene look.
+        for obj in objects:
+            if hasattr(obj, 'p25d_obj'):
+                try:
+                    obj.p25d_obj['_seeded'] = True
+                    obj.p25d_obj.use_override = True
+                except Exception:
+                    pass
+
         if self.apply_post:
             try:
                 bpy.ops.p25d.post()
             except Exception as e:
                 self.report({'WARNING'}, f"p25d.post warning: {e}")
-
-        shadow_changed = apply_shadow_preset(objects, self.shadow_style)
 
         if done == 0:
             self.report({'ERROR'}, "Painterly toonify failed on all selected materials — scene restored, nothing changed.")

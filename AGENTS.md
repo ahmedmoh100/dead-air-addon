@@ -172,3 +172,40 @@ fallbacks are refreshed here."*
 - Compositor look (`post.py`: `kuwahara_*`, `paper_tooth`, `dots_strength`, `granulation`,
   `paint_wobble`, `edge_darken`, `paper_strength`, `shadow_pattern`) is **scene-wide**.
   It cannot be per-character. Do not try.
+
+---
+
+## The two order traps — v3.6 (get these wrong and styling silently does nothing)
+
+Both live in `painterly_25d/__init__.py`. Neither raises an error. Both produce the
+"Crayon looks identical to Anime" symptom.
+
+**1. `_seeded` must be set before `use_override`.**
+
+```python
+def _upd_use_override(self, context):
+    if self.use_override and not self.get("_seeded"):
+        for k in ("threshold", "shadow_value", "stroke_strength", "stroke_scale",
+                  "albedo_flatten", "rim_strength", "light_influence", "glow_strength"):
+            setattr(self, k, getattr(context.scene.p25d, k))   # overwrites your writes
+        self["_seeded"] = True
+```
+
+Correct: write values → `ov['_seeded'] = True` → `ov.use_override = True`.
+
+**2. Never set `preset` after `medium`.**
+
+`_restore_base()` is the first statement of `apply_medium()` and does `del s["_var_base"]`.
+`MEDIA[...]` writes `shadow_tint` / `shadow_tint_amount` / `shadow_hue_shift`, which `_vary()`
+has already snapshotted into `_var_base`. `apply_preset()` deletes that snapshot, so the
+preset's shadows come back and the medium's shadow tweaks are lost for good.
+
+Correct: `preset = 'DEFAULT'` first (once), then `medium = KEY`, then read the values.
+
+**3. Order of everything that writes `p25d_obj`:** medium → shadow style → re-assert
+`_seeded` + `use_override` last.
+
+**4. Post FX is not optional if you want the medium to read.** `kuwahara_*`, `paper_tooth`,
+`dots_*`, `granulation`, `paint_wobble` are the crayon/watercolour texture. They are
+compositor-scene-wide, and `_apply_all()` never writes post settings, so enabling Post FX
+does not reset user tweaks. `Apply Post FX` defaults to `True` for that reason.
