@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 5),
+    "version": (4, 6),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -1105,30 +1105,53 @@ class DA_OT_Painterly(Operator):
         # scene.p25d.medium = "CRAYON" then apply_preset() DELETES _var_base and
         # the preset's shadows come back — the two clobber each other permanently.
         #
-        # Correct order:
-        #   1. preset = DEFAULT  (only once, so apply_preset cannot delete _var_base)
-        #   2. medium = KEY      (diff builds _var_base and applies the medium)
-        #   3. snapshot the 9 object-capable keys we actually want
-        #   4. write them into each obj.p25d_obj
-        #   5. force _seeded = True, THEN use_override = True
-        overrides = MEDIUM_OVERRIDES.get(p25d_medium_key) if p25d_medium_key else None
+        # Correct order when the look is applied at all:
+        #   1. preset = DEFAULT, then the picked preset (stops apply_preset
+        #      deleting the _var_base that apply_medium just built)
+        #   2. medium = KEY
+        #
+        # We deliberately do NOT write p25d_obj here any more. Pinning a
+        # character's 9 scalars is what made a look "stick" and refuse to change.
+        # Only Shadow Style writes p25d_obj, and only when one is picked.
 
-        # ── Where the medium applies ─────────────────────────────────────────
-        # The look ALWAYS lives on the scene. There is nowhere else to put it.
-        # `selected_only` must therefore NOT gate the medium. Gating it (v4.3)
-        # is exactly why ticking the box made the Medium picker do nothing.
+        # ── Scope: mirror Painterly exactly ──────────────────────────────────
+        # From painterly_25d/autosetup.py:
         #
-        #   selected_only = which objects get TOONIFIED
-        #   medium/preset = scene-wide look, applied whenever one is picked
-        #   p25d_obj      = <=9 scalars, written ONLY on a scoped apply
+        #   def targets(context, scope="AUTO"):
+        #       if scope != "ALL":
+        #           sel = _expand(context.selected_objects)
+        #           if sel or scope == "SELECTED":
+        #               return sel
+        #       return _expand([o for o in context.scene.objects if ...])
         #
-        # Writing p25d_obj during a scene-wide apply is what made characters
-        # "resist" a new medium: pinned scalars won over the new scene values.
-        if p25d_medium_key is None and p25d_preset_key is None:
-            pass  # nothing picked — leave the look alone
-        else:
-            # 1. preset first. apply_preset() deletes _var_base, which
-            #    apply_medium() populated, so preset must never run after medium.
+        # and P25D_OT_toonify = toonify_material(m) for m in materials_of(targets(scope)).
+        #
+        # KEY INSIGHT, and it took the whole session to see it:
+        #   SCOPE THE TOONIFY, NOT THE MEDIUM.
+        #
+        # An object outside the scope is never toonified, so it keeps its ordinary
+        # Principled material and cannot be affected by the look. That is the only
+        # way "only this character" can mean anything, and it is exactly what
+        # Painterly does. So:
+        #
+        #   selected_only=True  -> toonify only the selection; DO NOT write scene
+        #                          look values (they would leak to everyone already
+        #                          toonified) and DO NOT touch p25d_obj (pinning a
+        #                          character is what made looks "stick").
+        #   selected_only=False -> full scene apply: mirror Painterly's targets(),
+        #                          set the look, release stale overrides.
+        if not self.selected_only:
+            # Painterly's own target list, so scope semantics are identical.
+            try:
+                from bl_ext.user_default.painterly_25d import autosetup as _p25d_auto
+                scene_objects = [o for o in _p25d_auto.targets(context, "ALL")
+                                 if o.type == 'MESH']
+            except Exception:
+                scene_objects = [o for o in context.scene.objects if o.type == 'MESH']
+
+        if not self.selected_only and (p25d_medium_key or p25d_preset_key):
+            # preset before medium: apply_preset() deletes _var_base, which
+            # apply_medium() populated.
             if p25d_preset_key is not None:
                 try:
                     if p25d_scene.preset != 'DEFAULT':
@@ -1136,21 +1159,17 @@ class DA_OT_Painterly(Operator):
                     p25d_scene.preset = p25d_preset_key
                 except Exception:
                     pass
-
-            # 2. medium — builds the actual look
             if p25d_medium_key is not None:
                 try:
                     p25d_scene.medium = p25d_medium_key
                 except Exception:
                     pass
 
-        # ── Scene-wide apply: release stale per-object overrides ─────────────
-        # A character still carrying use_override from an earlier run pins its own
-        # 9 scalars and ignores the medium just set. That is precisely "I picked
-        # Crayon and nothing changed".
+        # Release stale per-object pins on a full-scene apply: a pinned character
+        # ignores the scene medium, which reads as "it refused to change".
         released = []
         if not self.selected_only:
-            for o in scene.objects:
+            for o in context.scene.objects:
                 if o.type != 'MESH':
                     continue
                 ov_ = getattr(o, 'p25d_obj', None)
@@ -1162,39 +1181,14 @@ class DA_OT_Painterly(Operator):
                 except Exception:
                     pass
 
-        # 3. per-object scalars — ONLY for a scoped, per-character apply
+        # A SCOPED apply pins nothing. `live` stays empty on purpose.
         live = {}
-        if self.selected_only and p25d_medium_key is not None:
-            for k in MEDIUM_OBJECT_KEYS:
-                if hasattr(p25d_scene, k):
-                    try:
-                        val = getattr(p25d_scene, k)
-                        live[k] = tuple(val) if hasattr(val, '__len__') else float(val)
-                    except Exception:
-                        pass
-            if not live:
-                live = dict(overrides or {})
 
-        # 4+5. stamp each character, gate last
+        # Tag what each in-scope object was painted with. No p25d_obj writes:
+        # pinning a character is what made looks "stick" and resist later changes.
         for obj in objects:
-            if not hasattr(obj, 'p25d_obj'):
-                continue
-            ov = obj.p25d_obj
-            for k, v in live.items():
-                try:
-                    if hasattr(ov, k):
-                        setattr(ov, k, v)
-                except Exception:
-                    pass
-            # must be set BEFORE use_override, or _upd_use_override reseeds
-            # the whole object from the scene and wipes the block above
-            try:
-                ov['_seeded'] = True
-                ov.use_override = True
-            except Exception:
-                pass
-            obj['da_medium'] = p25d_medium_key
-            obj['da_preset']  = p25d_preset_key
+            obj['da_medium'] = p25d_medium_key or 'DEFAULT'
+            obj['da_preset'] = p25d_preset_key or 'DEFAULT'
 
         # ── Step 5b: Where the medium actually lives ─────────────────────────
         # The ORIGINAL restore of scene.p25d is GONE. Do not put it back.
@@ -1230,36 +1224,18 @@ class DA_OT_Painterly(Operator):
         if p25d_preset_key is None:
             pass  # left untouched, as chosen
 
-        # Shadow Style LAST — it writes the same p25d_obj keys as the medium,
-        # so applying it before the medium would let the medium overwrite it.
-        shadow_changed, sh_obj, sh_scene = apply_shadow_preset(
-            objects, self.shadow_style, allow_scene_wide=self.apply_post)
-
-        if sh_scene and not self.apply_post:
-            self.report({'WARNING'},
-                f"{self.shadow_style}: only {len(sh_obj)} of "
-                f"{len(sh_obj) + len(sh_scene)} settings can differ per character. "
-                f"Scene-only and NOT applied: {', '.join(sh_scene)}. "
-                f"Tick 'Apply Post FX' to apply them scene-wide."
-            )
-
-        # Re-assert the gate ONLY for a scoped apply. Re-pinning it after a
-        # scene-wide apply would instantly undo the release above and put every
-        # character back to ignoring the scene medium — the "nothing changed" bug.
-        if self.selected_only:
-            for obj in objects:
-                if hasattr(obj, 'p25d_obj'):
-                    try:
-                        obj.p25d_obj['_seeded'] = True
-                        obj.p25d_obj.use_override = True
-                    except Exception:
-                        pass
-
-        if released:
-            self.report({'INFO'},
-                "Cleared stale Painterly Override on: " + ", ".join(released[:5])
-                + (" ..." if len(released) > 5 else "")
-                + " — they follow the scene look now.")
+        # Shadow Style is the ONLY thing that legitimately writes p25d_obj, and
+        # only when the user actually picks one. Pinning a character is what made
+        # looks "stick" and ignore later changes, so 'NONE' must write nothing.
+        shadow_changed, sh_obj, sh_scene = (0, [], [])
+        if self.shadow_style != 'NONE':
+            shadow_changed, sh_obj, sh_scene = apply_shadow_preset(
+                objects, self.shadow_style, allow_scene_wide=False)
+            if sh_scene:
+                self.report({'WARNING'},
+                    f"{self.shadow_style}: {len(sh_obj)} of "
+                    f"{len(sh_obj) + len(sh_scene)} settings are per-object. "
+                    f"Scene-only, not applied: {', '.join(sh_scene)}.")
 
         if self.apply_post:
             try:
@@ -1271,17 +1247,15 @@ class DA_OT_Painterly(Operator):
             self.report({'ERROR'}, "Painterly toonify failed on all selected materials — scene restored, nothing changed.")
             return {'CANCELLED'}
 
-        medium_note = (
-            f"Crayon/look is SCENE-WIDE now: scene.p25d.medium = {p25d_scene.medium}. "
-            f"Every character shares it. Only {len(sh_obj) or 3} brush/shadow scalars "
-            f"are per-object."
-        )
+        scope_names = ", ".join(o.name for o in objects[:6]) + (
+            " ..." if len(objects) > 6 else "")
         self.report({'INFO'},
-            f"Painterly wired on {done} material(s) across {len(objects)} object(s). "
-            f"picked {self.medium}/{self.preset}. {medium_note} "
-            f"Shadow {self.shadow_style} on {shadow_changed} obj(s)"
-            + (f" ({len(sh_scene)} scene-wide keys skipped)" if sh_scene else "")
-            + f". {force_opaque(objects)} OPAQUE."
+            f"Toonified {done} material(s) on {len(objects)} object(s): {scope_names}. "
+            f"Scope: {'SELECTED ONLY' if self.selected_only else 'WHOLE SCENE'}. "
+            f"Look: {self.medium}/{self.preset}"
+            + ("" if self.selected_only
+               else f" -> scene.p25d.medium = {p25d_scene.medium}")
+            + ". Objects outside the scope keep their original materials."
         )
         return {'FINISHED'}
 

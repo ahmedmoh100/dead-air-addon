@@ -439,3 +439,43 @@ No scope coupling. If the user does not want it, they untick Post FX.
 the Painterly panel by hand — if that does not react either, `apply_medium`'s callback is not
 firing in Enso and addon code cannot fix it, (3) check the Compositing tab for an empty
 `compositor_node_group`, meaning `post()` silently no-opped.
+
+---
+
+## The real model: scope the TOONIFY, not the medium (v4.6)
+
+Read `autosetup.targets()` — it is the whole scope mechanism:
+
+```python
+def targets(context, scope="AUTO"):
+    if scope != "ALL":
+        sel = _expand(context.selected_objects)
+        if sel or scope == "SELECTED":
+            return sel
+    return _expand([o for o in context.scene.objects if o.visible_get() or _renders(o, vl)])
+```
+
+`P25D_OT_toonify` = `toonify_material(m) for m in materials_of(targets(scope))`.
+
+**An object outside the scope is never toonified, so it keeps its ordinary Principled
+material and cannot be affected by the look.** That is the only way "only this character"
+can ever mean anything.
+
+So the two levels are:
+
+1. **Material level — is it toonified at all?** Binary, per material. ← this is what scope controls
+2. **Numeric level — what values?** Scene-wide, except 9 keys pinnable via `p25d_obj`.
+
+Rules:
+
+- `selected_only=True`  → toonify the selection only. **Do not write `scene.p25d` look
+  values** (they leak to every already-toonified character) and **do not write `p25d_obj`**
+  (pinning a character is what made looks stick and resist later changes).
+- `selected_only=False` → mirror `autosetup.targets(context, "ALL")`, set preset→medium, and
+  release stale `use_override` on every mesh.
+- Only **Shadow Style writes `p25d_obj`**, and only when a style is actually picked. `NONE`
+  must write nothing.
+
+**You cannot have two different toonified mediums side by side.** That is genuinely
+impossible. But "apply this look to this character, leave the others alone" is exactly what
+Painterly's scope does, and it is achievable by not toonifying the others.
