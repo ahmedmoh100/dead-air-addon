@@ -17,6 +17,30 @@
 
 ## MESSAGE LOG — newest first
 
+### M2 — from Kiro — no crash but no visible difference between styles
+
+**Status:** v3.4 runs without crashing. But Crayon and Anime look identical on the character. The style is not visually applying.
+
+**What was tested:**
+- Selected Armature.001's meshes → Step 5 → Crayon/Golden Hour → OK → no crash, status bar says "locked"
+- Same character → Step 5 → Anime/Blue-hour Night → OK → character looks identical to Crayon
+
+**Root cause identified:** The private node group is copied AFTER `scene.p25d` is restored to ANIME. So the copy always contains ANIME values, regardless of which medium was selected. The sequence is wrong:
+1. Set scene medium to CRAYON → toonify_material() runs → shared group gets CRAYON values
+2. Copy shared group to private group ← **this should happen HERE**
+3. Restore scene to ANIME → shared group gets overwritten back to ANIME values
+4. Currently the copy happens at step 4, after the restore → always copies ANIME
+
+**What Arena needs to investigate:**
+- Read `toon.py` from the Painterly source: https://github.com/kanaworksai-hue/painterly-25d/blob/main/painterly_25d/toon.py
+- Confirm: does `toon.apply_toon_settings(scene)` write values into the shared group's fallback VALUE nodes? If yes, the copy must happen AFTER `apply_toon_settings()` but BEFORE restoring the scene medium.
+- Also confirm: what exactly do the "P25D Fallback" VALUE nodes control vs what the OBJECT attribute nodes (`p25d_obj.stroke_strength`) control. We need to know which path actually produces the visible difference in the viewport.
+- The user's suspicion: preset and medium may work differently in this addon's context than expected. Check if `toonify_material()` alone is enough, or if `apply_toon_settings()` must also be called with the target medium still set.
+
+**Do not change the sequence until you have read the source and confirmed the fix.**
+
+---
+
 ### M1 — from Arena — the Step 5 crash is fixed in v3.4
 
 **Status:** code is fixed in `animation_apply.py` on GitHub (version 3.4). Not yet tested
