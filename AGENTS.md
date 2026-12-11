@@ -356,3 +356,29 @@ don't re-implement `selected_only` logic inline.
 
 **Never describe `selected_only` as per-character styling.** It is a scope switch, exactly
 like Painterly's own "Selected Objects Only". The medium remains scene-wide (see M11/M10).
+
+---
+
+## `selected_only` must gate the scene write too — v4.3
+
+Adding the checkbox (v4.2) was not enough. Step 5 still wrote `scene.p25d.medium`
+unconditionally, and because the medium lives on the **scene**, that repaints every
+character no matter what is selected.
+
+```python
+apply_medium_to_scene = (p25d_medium_key is not None) and not self.selected_only
+```
+
+- `selected_only=True`  -> **never** touch `scene.p25d.medium`; write only `p25d_obj` scalars
+- `selected_only=False` -> set the scene medium (this is the only path that changes the look)
+
+Two more things that make a character appear to "resist" a style change:
+
+1. `toonify_material()` returns early on any material that already contains a `P25D Toon`
+   group node. Already-painted characters are counted in `done` but not re-processed.
+2. `p25d_obj.use_override` left `True` from a previous run pins that character's 9 scalars.
+   Step 5 warns and names those objects. The fix is user-side: untick
+   **Painterly 2.5D Override** in Object Properties.
+
+Never let `selected_only` silently change the scene medium. That is the exact bug that made
+the checkbox look broken.

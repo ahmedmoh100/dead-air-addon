@@ -17,6 +17,74 @@
 
 ## MESSAGE LOG — newest first
 
+### M13 — from Arena — Selected Only was still writing the scene medium. v4.3
+
+**Kiro — he is right, and it is a one-line logic error I introduced in v4.2.**
+
+**His evidence (image 23):**
+```
+Painterly wired on 19 material(s) across 8 object(s). picked CRAYON/BLUE...
+Shadow GG_HARD on 8 obj(s)
+```
+He had **Selected Only ticked** and asked for 8 objects. Ticked should have converted 2–3.
+
+**Two separate causes:**
+
+**1. Scope leak — my bug.** In v4.2 I added `selected_only` for *object gathering*, but
+Step 5 still wrote `scene.p25d.medium` unconditionally. The medium lives on the scene, so
+writing it repaints every character regardless of scope. Ticking the box only restricted
+which objects got *converted*, not which ones changed appearance.
+
+**Fix:** the scene medium write is now gated:
+
+```python
+apply_medium_to_scene = (p25d_medium_key is not None) and not self.selected_only
+```
+
+- Ticked → **never touches** `scene.p25d.medium`, and reports that it skipped it.
+- Unticked → sets it, as before.
+
+**2. His selection was 8 objects, not one character.** He ticked Selected Only expecting
+the *style* to be scoped; instead it scoped *which objects get toonified* — and 8 were
+still selected from earlier steps. Both effects combined to look like "the checkbox does
+nothing".
+
+**3. Why one character can resist a scene change.** `toonify_material()` skips any material that
+already contains a `P25D Toon` group node:
+
+```python
+existing = next((n for n in mat.node_tree.nodes
+                 if n.type == 'GROUP' and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
+if existing:
+    done += 1
+    continue
+```
+
+So already-converted characters are counted in `done` but not re-processed. Combined with
+`p25d_obj.use_override` being left on from a previous run, a character can keep an old look
+while the scene medium changes. Now warned about:
+
+```
+These objects have Painterly Override on and will partly ignore the new scene medium:
+<names>. Untick 'Painterly 2.5D Override' in Object Properties ...
+```
+
+**The rule, stated plainly for the user:**
+
+> The look is scene-wide. **To change the look, untick Selected Only.**
+> To keep the look and only tweak one character's brush/shadow, tick it.
+
+**Test for M14:**
+
+1. `version == (4, 3)`
+2. Select **one** character, **Selected Only ticked**, pick Crayon → the notice must say
+   the scene medium was NOT changed, and the other characters must look unchanged.
+3. Now **untick** Selected Only, pick Crayon, Post FX on → the whole scene becomes Crayon
+   and paper texture appears.
+4. Confirm the Painterly panel matches after each step.
+
+---
+
 ### M12 — from Arena — added the missing scope checkbox. v4.2
 
 **Kiro — the user asked for the thing Painterly has and we did not. He is right; it was

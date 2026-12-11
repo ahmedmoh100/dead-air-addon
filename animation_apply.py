@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 2),
+    "version": (4, 3),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -1113,9 +1113,21 @@ class DA_OT_Painterly(Operator):
         #   5. force _seeded = True, THEN use_override = True
         overrides = MEDIUM_OVERRIDES.get(p25d_medium_key) if p25d_medium_key else None
 
+        # SCOPE GATE. The medium lives on the scene (M11), so writing it while
+        # 'Selected Only' is ticked repaints every character -- which is exactly
+        # what the user reported: "selected only still did not work".
+        # With a partial selection we must NOT touch scene.p25d.medium at all.
+        apply_medium_to_scene = (p25d_medium_key is not None) and not self.selected_only
+
         if p25d_medium_key is None:
             # User picked "Don't touch" — leave the scene medium exactly as it is.
             pass
+        elif not apply_medium_to_scene:
+            self.report({'INFO'},
+                "'Selected Only' is on, so the scene medium was NOT changed "
+                f"(stays {p25d_scene.medium}). Tick off 'Selected Only' to change the "
+                f"scene look to {p25d_medium_key}. Per character only stroke/shadow "
+                "scalars can differ.")
         else:
             # 1. preset — harmless once, and the only way apply_preset stays neutral
             try:
@@ -1138,7 +1150,7 @@ class DA_OT_Painterly(Operator):
 
         # 3. snapshot what the medium really produced (falls back to our table)
         live = {}
-        for k in (MEDIUM_OBJECT_KEYS if p25d_medium_key else ()):
+        for k in (MEDIUM_OBJECT_KEYS if apply_medium_to_scene else ()):
             if hasattr(p25d_scene, k):
                 try:
                     val = getattr(p25d_scene, k)
@@ -1230,6 +1242,25 @@ class DA_OT_Painterly(Operator):
         # So it only runs when the user asked for a WHOLE-SCENE apply.
         # With 'Selected Only' on, Post FX is skipped (and the user is told),
         # because running it would silently repaint the entire scene.
+        # Any character that already has use_override will IGNORE a scene medium
+        # change on its override-driven properties. That is why one character can
+        # appear to "resist" a style change -- see CONTEXT M13.
+        if apply_medium_to_scene:
+            stuck = []
+            for o in scene.objects:
+                if o.type != 'MESH' or o in objects:
+                    continue
+                ov_ = getattr(o, 'p25d_obj', None)
+                if ov_ is not None and getattr(ov_, 'use_override', False):
+                    stuck.append(o.name)
+            if stuck:
+                self.report({'WARNING'},
+                    "These objects have Painterly Override on and will partly ignore the "
+                    f"new scene medium: {', '.join(stuck[:4])}"
+                    + (" ..." if len(stuck) > 4 else "")
+                    + ". Untick 'Painterly 2.5D Override' in Object Properties to let "
+                      "the scene medium drive them again.")
+
         if self.apply_post and self.selected_only:
             self.report({'INFO'},
                 "Post FX skipped: it is a scene-wide compositor pass and "
