@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 3),
+    "version": (4, 4),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -1113,52 +1113,67 @@ class DA_OT_Painterly(Operator):
         #   5. force _seeded = True, THEN use_override = True
         overrides = MEDIUM_OVERRIDES.get(p25d_medium_key) if p25d_medium_key else None
 
-        # SCOPE GATE. The medium lives on the scene (M11), so writing it while
-        # 'Selected Only' is ticked repaints every character -- which is exactly
-        # what the user reported: "selected only still did not work".
-        # With a partial selection we must NOT touch scene.p25d.medium at all.
-        apply_medium_to_scene = (p25d_medium_key is not None) and not self.selected_only
-
-        if p25d_medium_key is None:
-            # User picked "Don't touch" — leave the scene medium exactly as it is.
-            pass
-        elif not apply_medium_to_scene:
-            self.report({'INFO'},
-                "'Selected Only' is on, so the scene medium was NOT changed "
-                f"(stays {p25d_scene.medium}). Tick off 'Selected Only' to change the "
-                f"scene look to {p25d_medium_key}. Per character only stroke/shadow "
-                "scalars can differ.")
+        # ── Where the medium applies ─────────────────────────────────────────
+        # The look ALWAYS lives on the scene. There is nowhere else to put it.
+        # `selected_only` must therefore NOT gate the medium. Gating it (v4.3)
+        # is exactly why ticking the box made the Medium picker do nothing.
+        #
+        #   selected_only = which objects get TOONIFIED
+        #   medium/preset = scene-wide look, applied whenever one is picked
+        #   p25d_obj      = <=9 scalars, written ONLY on a scoped apply
+        #
+        # Writing p25d_obj during a scene-wide apply is what made characters
+        # "resist" a new medium: pinned scalars won over the new scene values.
+        if p25d_medium_key is None and p25d_preset_key is None:
+            pass  # nothing picked — leave the look alone
         else:
-            # 1. preset — harmless once, and the only way apply_preset stays neutral
-            try:
-                if p25d_scene.preset != 'DEFAULT':
-                    p25d_scene.preset = 'DEFAULT'
-            except Exception:
-                pass
-
-            # 2. medium — this is what actually builds the medium diff.
-            #
-            # This MUTATES THE SCENE. It is restored in Step 6, but between here
-            # and there the scene temporarily reads the character's medium, so
-            # any render/refresh in that window sees the wrong look. It also
-            # means every character without its own p25d_obj override silently
-            # ends up looking like whichever character was painted last.
-            try:
-                p25d_scene.medium = p25d_medium_key
-            except Exception:
-                pass
-
-        # 3. snapshot what the medium really produced (falls back to our table)
-        live = {}
-        for k in (MEDIUM_OBJECT_KEYS if apply_medium_to_scene else ()):
-            if hasattr(p25d_scene, k):
+            # 1. preset first. apply_preset() deletes _var_base, which
+            #    apply_medium() populated, so preset must never run after medium.
+            if p25d_preset_key is not None:
                 try:
-                    val = getattr(p25d_scene, k)
-                    live[k] = tuple(val) if hasattr(val, '__len__') else float(val)
+                    if p25d_scene.preset != 'DEFAULT':
+                        p25d_scene.preset = 'DEFAULT'
+                    p25d_scene.preset = p25d_preset_key
                 except Exception:
                     pass
-        if p25d_medium_key and not live:
-            live = dict(overrides or {})
+
+            # 2. medium — builds the actual look
+            if p25d_medium_key is not None:
+                try:
+                    p25d_scene.medium = p25d_medium_key
+                except Exception:
+                    pass
+
+        # ── Scene-wide apply: release stale per-object overrides ─────────────
+        # A character still carrying use_override from an earlier run pins its own
+        # 9 scalars and ignores the medium just set. That is precisely "I picked
+        # Crayon and nothing changed".
+        released = []
+        if not self.selected_only:
+            for o in scene.objects:
+                if o.type != 'MESH':
+                    continue
+                ov_ = getattr(o, 'p25d_obj', None)
+                if ov_ is None or not getattr(ov_, 'use_override', False):
+                    continue
+                try:
+                    ov_.use_override = False
+                    released.append(o.name)
+                except Exception:
+                    pass
+
+        # 3. per-object scalars — ONLY for a scoped, per-character apply
+        live = {}
+        if self.selected_only and p25d_medium_key is not None:
+            for k in MEDIUM_OBJECT_KEYS:
+                if hasattr(p25d_scene, k):
+                    try:
+                        val = getattr(p25d_scene, k)
+                        live[k] = tuple(val) if hasattr(val, '__len__') else float(val)
+                    except Exception:
+                        pass
+            if not live:
+                live = dict(overrides or {})
 
         # 4+5. stamp each character, gate last
         for obj in objects:
@@ -1228,38 +1243,27 @@ class DA_OT_Painterly(Operator):
                 f"Tick 'Apply Post FX' to apply them scene-wide."
             )
 
-        # Re-assert the gate: apply_shadow_preset also touches p25d_obj, and a
-        # lost use_override silently reverts the character to the scene look.
-        for obj in objects:
-            if hasattr(obj, 'p25d_obj'):
-                try:
-                    obj.p25d_obj['_seeded'] = True
-                    obj.p25d_obj.use_override = True
-                except Exception:
-                    pass
+        # Re-assert the gate ONLY for a scoped apply. Re-pinning it after a
+        # scene-wide apply would instantly undo the release above and put every
+        # character back to ignoring the scene medium — the "nothing changed" bug.
+        if self.selected_only:
+            for obj in objects:
+                if hasattr(obj, 'p25d_obj'):
+                    try:
+                        obj.p25d_obj['_seeded'] = True
+                        obj.p25d_obj.use_override = True
+                    except Exception:
+                        pass
 
         # Post FX is a compositor pass — it physically cannot be per-object.
         # So it only runs when the user asked for a WHOLE-SCENE apply.
         # With 'Selected Only' on, Post FX is skipped (and the user is told),
         # because running it would silently repaint the entire scene.
-        # Any character that already has use_override will IGNORE a scene medium
-        # change on its override-driven properties. That is why one character can
-        # appear to "resist" a style change -- see CONTEXT M13.
-        if apply_medium_to_scene:
-            stuck = []
-            for o in scene.objects:
-                if o.type != 'MESH' or o in objects:
-                    continue
-                ov_ = getattr(o, 'p25d_obj', None)
-                if ov_ is not None and getattr(ov_, 'use_override', False):
-                    stuck.append(o.name)
-            if stuck:
-                self.report({'WARNING'},
-                    "These objects have Painterly Override on and will partly ignore the "
-                    f"new scene medium: {', '.join(stuck[:4])}"
-                    + (" ..." if len(stuck) > 4 else "")
-                    + ". Untick 'Painterly 2.5D Override' in Object Properties to let "
-                      "the scene medium drive them again.")
+        if released:
+            self.report({'INFO'},
+                "Cleared stale Painterly Override on: " + ", ".join(released[:5])
+                + (" ..." if len(released) > 5 else "")
+                + " — they follow the scene look now.")
 
         if self.apply_post and self.selected_only:
             self.report({'INFO'},

@@ -17,7 +17,80 @@
 
 ## MESSAGE LOG — newest first
 
+### M14 — from Arena — v4.3 was wrong: the medium should never be gated. v4.4
+
+**Kiro — I over-corrected and broke it. Read this before touching Step 5 again.**
+
+His status bar, Selected Only **ticked**, Medium **Crayon**:
+
+```
+picked CRAYON/GOLDEN... brush/shadow scalars are per-object. Shadow NONE on 0 obj(s)
+```
+
+…and nothing was crayon. He said "not crayon". Correct.
+
+**My error in v4.3:** I gated the scene medium write on `not selected_only`:
+
+```python
+apply_medium_to_scene = (key is not None) and not self.selected_only
+```
+
+That made the Medium picker **completely inert** whenever the box was ticked — which is
+its default. So picking Crayon did nothing at all. I fixed "Selected Only leaks to the
+scene" by breaking "Medium does anything".
+
+**v4.4 — the correct model.** The look lives on the scene; there is nowhere else for it.
+So:
+
+```
+selected_only = which objects get TOONIFIED
+medium/preset = scene-wide look, applied whenever one is picked   <- NOT gated
+p25d_obj      = <=9 scalars, written ONLY on a scoped apply      <- IS gated
+```
+
+Also fixed, and this was the *other* half of "nothing changed": on a **scene-wide** apply we
+now actively **release** stale overrides —
+
+```python
+if not self.selected_only:
+    for o in scene.objects:
+        if o.p25d_obj.use_override:
+            o.p25d_obj.use_override = False
+```
+
+A character with `use_override` on pins its 9 scalars and ignores a new scene medium. That
+is why one character could sit there refusing to turn crayon while the rest of the scene
+looked fine. And critically, the re-assert loop at the end is now **also** gated on
+`selected_only` — otherwise it re-pinned everyone immediately after the release and undid
+the whole thing.
+
+**Matrix as implemented:**
+
+| Selected Only | Medium | scene medium | p25d_obj |
+|---|---|---|---|
+| ticked | Crayon | **set to Crayon** | target gets scalars |
+| ticked | Don't touch | unchanged | untouched |
+| unticked | Crayon | **set to Crayon** | stale overrides **released** |
+| unticked | Don't touch | unchanged | untouched |
+
+**Test for M15 — this should finally be it:**
+
+1. `version == (4, 4)`
+2. Select one character, **ticked**, Medium **Crayon**, Post FX on → the whole scene should
+   go crayon. Yes, whole scene — that is what a scene medium is.
+3. Repeat with **Medium → Don't touch** → nothing changes.
+4. Repeat with **Selected Only unticked**, Crayon → same result, plus stale overrides cleared.
+
+If step 2 still produces no visible change, then the problem is **not** our scoping logic
+and the next suspect is `apply_medium`'s callback not firing in Enso — test that by simply
+changing Medium in the **Painterly panel** and seeing whether the viewport reacts at all.
+
+---
+
 ### M13 — from Arena — Selected Only was still writing the scene medium. v4.3
+
+> **⚠️ THE FIX IN M13 WAS WRONG — SEE M14.** Gating the medium on `selected_only`
+> made the Medium picker inert. v4.4 reverts that and releases overrides instead.
 
 **Kiro — he is right, and it is a one-line logic error I introduced in v4.2.**
 

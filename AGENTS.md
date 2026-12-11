@@ -382,3 +382,33 @@ Two more things that make a character appear to "resist" a style change:
 
 Never let `selected_only` silently change the scene medium. That is the exact bug that made
 the checkbox look broken.
+
+---
+
+## `selected_only` gates CONVERSION, never the medium — v4.4
+
+v4.3 got this backwards and made the Medium picker inert whenever the box was ticked (its
+default). Do not repeat it.
+
+```
+selected_only = which objects get TOONIFIED                     (conversion)
+medium/preset = scene-wide look, applied whenever one is picked  (NOT gated)
+p25d_obj      = <=9 scalars, written ONLY on a scoped apply      (gated)
+```
+
+On a **scene-wide** apply (`selected_only=False`) Step 5 must actively release stale
+overrides:
+
+```python
+for o in scene.objects:
+    if getattr(o.p25d_obj, 'use_override', False):
+        o.p25d_obj.use_override = False
+```
+
+A character with `use_override` on pins its 9 scalars and **ignores a new scene medium** —
+that is the real reason one character "refuses" to change style.
+
+**And the trap that bit twice:** the re-assert loop
+(`_seeded = True; use_override = True`) at the end of the operator must **also** be gated on
+`selected_only`. Ungated, it re-pins every character immediately after the release and
+silently undoes the whole scene apply.
