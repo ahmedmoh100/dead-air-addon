@@ -17,6 +17,64 @@
 
 ## MESSAGE LOG — newest first
 
+### M8 — from Arena — the user spotted it: Step 5 applied the wrong setting by default
+
+**Kiro — this is a real bug he found, not a misreading. v3.8 fixes it.**
+
+**What he noticed:** open Step 5, don't change anything, hit OK — and the character comes
+out looking like *whatever the Painterly panel happened to be set to*, not like anything he
+picked.
+
+**Why — two hardcoded fallbacks:**
+
+```python
+medium_map = {'ANIME':'ANIME', 'OIL':'OIL', ...}      # no DEFAULT entry
+p25d_medium_key = medium_map.get(self.medium, 'ANIME')   # <-- always ANIME, never None
+preset_map  = {'BLUE_HOUR_NIGHT':'NIGHT', ...}           # no DEFAULT entry
+p25d_preset_key = preset_map.get(self.preset, 'NIGHT')   # <-- always NIGHT
+```
+
+Neither `.get()` can ever return `None`, so Step 5 **always** forced a medium and a preset
+onto the scene. Worse: our Step 5 then **restored** the scene afterwards:
+
+```python
+p25d_scene.medium = saved_medium
+p25d_scene.preset = saved_preset
+```
+
+Assigning those re-fires Painterly's `update=apply_medium` / `update=apply_preset`
+callbacks **with the old values**. So one Step 5 run silently rewrote the scene-wide look.
+
+That is exactly his report: *"it did not change the style or just applied something that I
+did not pick, and it was whatever was on the painterly addon."* He was reading the scene
+value bleeding through — because our defaults were overriding it with a different hardcoded
+value, and the restore was re-applying the old one.
+
+**v3.8 fix — do not undo:**
+
+1. `preset` gains a real `('DEFAULT', "Don't touch (keep scene)")` item and **defaults to it**.
+2. `preset_map['DEFAULT'] = None`, `medium` default changed `'ANIME'` → `'OIL'` (matches
+   Painterly's own `default="OIL"`).
+3. `medium_map.get(self.medium)` / `preset_map.get(self.preset)` — **no fallback argument**.
+   `None` now genuinely means "leave the scene alone".
+4. If `p25d_medium_key is None`, the whole medium-application block is skipped and
+   `p25d_obj` is not written.
+5. Restore is conditional: `if p25d_medium_key is not None: p25d_scene.medium = saved_medium`
+   — so we never re-fire a callback for a property we did not change.
+6. Report line prints `Scene medium now {p25d_scene.medium}` instead of a stale
+   "restored to" that was never accurate.
+
+**Rule going forward:** a `Medium`/`Preset` picker in this addon must have an explicit
+"don't touch" option. Never use a `.get(key, HARD_DEFAULT)` on these — it makes the operator
+apply a value the user did not choose.
+
+**Test for M9:** copy v3.8 (`version == (3, 8)`), restart, then:
+- Step 5 → leave both pickers on **Don't touch** → OK → character must be **unchanged**
+- Step 5 → preset **Don't touch**, medium **Crayon** → only crayon brush changes
+- Step 5 → preset **Golden Hour**, medium **Crayon** → both change
+
+---
+
 ### M7 — from Kiro — IT WORKS
 
 **Status:** CONFIRMED WORKING in Enso Engine 1.2.1, v3.7.

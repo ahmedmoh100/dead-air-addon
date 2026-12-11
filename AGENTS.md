@@ -230,3 +230,23 @@ a material's node tree.** Steps 2, 3, 4 and 5 all do. It copies every slot with
 Do not "optimise" this away to save memory — sharing is exactly what breaks per-character
 styling. If you need to prove sharing, Step 1 (Scan) reports it as
 `SHARED by N user(s) — also on: <objects>`.
+
+---
+
+## Never hard-default a Medium/Preset picker — v3.8
+
+`medium_map.get(self.medium, 'ANIME')` and `preset_map.get(self.preset, 'NIGHT')` could
+never return `None`, so Step 5 always forced a medium and preset onto the scene. Then the
+restore block reassigned `scene.p25d.medium` / `.preset`, which re-fires Painterly's
+`update=` callbacks with the OLD values — silently rewriting the scene-wide look.
+
+Rules:
+
+1. `Medium` and `Preset` pickers must offer an explicit **"Don't touch (keep scene)"**
+   entry, and it must be the default.
+2. Resolve with `map.get(value)` — **no fallback argument**. `None` must mean "leave alone".
+3. Guard every use of the key with `if key is not None`.
+4. Only restore a scene property **if you actually changed it**. Reassigning an unchanged
+   property still fires its `update` callback.
+
+`Medium` defaults to `'OIL'` to match Painterly's own `default="OIL"`, not `'ANIME'`.

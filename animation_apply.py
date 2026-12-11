@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (3, 7),
+    "version": (3, 8),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -739,13 +739,14 @@ class DA_OT_Painterly(Operator):
     preset: EnumProperty(
         name="Preset",
         items=[
+            ('DEFAULT',         "Don't touch (keep scene)", ""),
             ('BLUE_HOUR_NIGHT', "Blue-hour Night", ""),
             ('GOLDEN_HOUR',     "Golden Hour",     ""),
             ('PASTEL_SWEETS',   "Pastel Sweets",   ""),
             ('STORYBOOK_DAY',   "Storybook Day",   ""),
             ('CLEAN_PRODUCT',   "Clean / Product", ""),
         ],
-        default='BLUE_HOUR_NIGHT',
+        default='DEFAULT',
     )
 
     medium: EnumProperty(
@@ -758,7 +759,7 @@ class DA_OT_Painterly(Operator):
             ('CRAYON',   "Crayon",          ""),
             ('PENCIL',   "Coloured Pencil", ""),
         ],
-        default='ANIME',
+        default='OIL',
     )
 
     apply_post: BoolProperty(
@@ -841,6 +842,7 @@ class DA_OT_Painterly(Operator):
         }
 
         preset_map = {
+            'DEFAULT': None,
             'BLUE_HOUR_NIGHT': 'NIGHT', 'GOLDEN_HOUR': 'GOLDEN',
             'PASTEL_SWEETS': 'PASTEL', 'STORYBOOK_DAY': 'DAY', 'CLEAN_PRODUCT': 'CLEAN',
         }
@@ -850,8 +852,10 @@ class DA_OT_Painterly(Operator):
         }
 
         p25d_scene = scene.p25d
-        p25d_medium_key = medium_map.get(self.medium, 'ANIME')
-        p25d_preset_key = preset_map.get(self.preset, 'NIGHT')
+        # None means "leave the scene value alone". Using a hard default here is
+        # what made Step 5 apply something the user never picked.
+        p25d_medium_key = medium_map.get(self.medium)
+        p25d_preset_key = preset_map.get(self.preset)
 
         # ── Step 1: Snapshot ALL scene.p25d values ───────────────────────────
         _SKIP = {'rna_type', 'key_light', 'light_scale', 'stroke_phase',
@@ -1050,32 +1054,36 @@ class DA_OT_Painterly(Operator):
         #   3. snapshot the 9 object-capable keys we actually want
         #   4. write them into each obj.p25d_obj
         #   5. force _seeded = True, THEN use_override = True
-        overrides = MEDIUM_OVERRIDES.get(p25d_medium_key, MEDIUM_OVERRIDES['ANIME'])
+        overrides = MEDIUM_OVERRIDES.get(p25d_medium_key) if p25d_medium_key else None
 
-        # 1. preset — harmless once, and the only way apply_preset stays neutral
-        try:
-            if p25d_scene.preset != 'DEFAULT':
-                p25d_scene.preset = 'DEFAULT'
-        except Exception:
+        if p25d_medium_key is None:
+            # User picked "Don't touch" — leave the scene medium exactly as it is.
             pass
+        else:
+            # 1. preset — harmless once, and the only way apply_preset stays neutral
+            try:
+                if p25d_scene.preset != 'DEFAULT':
+                    p25d_scene.preset = 'DEFAULT'
+            except Exception:
+                pass
 
-        # 2. medium — this is what actually builds the medium diff
-        try:
-            p25d_scene.medium = p25d_medium_key
-        except Exception:
-            pass
+            # 2. medium — this is what actually builds the medium diff
+            try:
+                p25d_scene.medium = p25d_medium_key
+            except Exception:
+                pass
 
         # 3. snapshot what the medium really produced (falls back to our table)
         live = {}
-        for k in MEDIUM_OBJECT_KEYS:
+        for k in (MEDIUM_OBJECT_KEYS if p25d_medium_key else ()):
             if hasattr(p25d_scene, k):
                 try:
                     val = getattr(p25d_scene, k)
                     live[k] = tuple(val) if hasattr(val, '__len__') else float(val)
                 except Exception:
                     pass
-        if not live:
-            live = dict(overrides)
+        if p25d_medium_key and not live:
+            live = dict(overrides or {})
 
         # 4+5. stamp each character, gate last
         for obj in objects:
@@ -1114,8 +1122,13 @@ class DA_OT_Painterly(Operator):
             p25d_scene.outline_enable = True
         except Exception:
             pass
-        p25d_scene.medium = saved_medium
-        p25d_scene.preset = saved_preset
+        # Only restore what we actually touched. Assigning these unconditionally
+        # re-fires Painterly's update callbacks with the OLD values, which is a
+        # second way Step 5 could silently clobber the scene look.
+        if p25d_medium_key is not None:
+            p25d_scene.medium = saved_medium
+        if p25d_preset_key is not None:
+            p25d_scene.preset = saved_preset
 
         # Shadow Style LAST — it writes the same p25d_obj keys as the medium,
         # so applying it before the medium would let the medium overwrite it.
@@ -1143,7 +1156,7 @@ class DA_OT_Painterly(Operator):
 
         self.report({'INFO'},
             f"Painterly wired on {done} material(s) across {len(objects)} object(s). "
-            f"{self.medium}/{self.preset} locked. Scene restored to {saved_medium}. "
+            f"{self.medium}/{self.preset}. Scene medium now {p25d_scene.medium}. "
             f"Shadow: {self.shadow_style} ({shadow_changed} mat(s)). {force_opaque(objects)} OPAQUE."
         )
         return {'FINISHED'}
