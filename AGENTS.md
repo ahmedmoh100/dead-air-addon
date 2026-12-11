@@ -538,3 +538,28 @@ already and each one broke something:
 
 If per-character mediums are ever genuinely required, that is a Painterly feature request,
 not something this addon can do from Python.
+
+---
+
+## The viewport is NOT the final image (M19) — read before debugging "it didn't apply"
+
+The crayon/painterly texture is produced by the **compositor** (`post.py`): two-pass
+Kuwahara, halftone dots in shadow, paper, paper tooth, film grain. `build_post()` sets
+`scene.render.use_compositing = True`.
+
+**Compositing applies to renders.** A normal solid/material viewport preview does not show it.
+So the viewport can look flat while the render is fully painterly.
+
+Judge the look in:
+- **F12 → Render Image**, or
+- the viewport with shading set to **Rendered**.
+
+`post.py`'s docstring even says the graph rescales from resolution *"so viewport, any render %
+and any aspect ratio match the final render"* — it is designed to agree with the render, but
+the viewport preview is still not the render.
+
+**Do not change code because the viewport looks flat.** Several v4.x "fixes" were chasing
+this misunderstanding. If a genuine problem is suspected, check in this order:
+1. `scene.render.use_compositing` is True
+2. the Compositing workspace shows the built graph wired to the Composite node
+3. the character's materials actually contain a `P25D Toon` group (i.e. were toonified)
