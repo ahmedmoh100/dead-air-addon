@@ -479,3 +479,36 @@ Rules:
 **You cannot have two different toonified mediums side by side.** That is genuinely
 impossible. But "apply this look to this character, leave the others alone" is exactly what
 Painterly's scope does, and it is achievable by not toonifying the others.
+
+---
+
+## The look is ALWAYS written. Only the toonify is scoped. v4.7
+
+Verbatim from Painterly's `P25D_OT_all` — there is **no special case**:
+
+```python
+scope = "SELECTED" if sc.p25d.only_selected else "ALL"
+bpy.ops.p25d.toonify(scope=scope)   # ONLY this is scoped
+bpy.ops.p25d.outline(scope=scope)   # scoped
+bpy.ops.p25d.post()                 # NOT scoped
+_apply_all(sc)                      # NOT scoped — scene values, always
+```
+
+So:
+
+```python
+if p25d_medium_key or p25d_preset_key:   # NO scope term
+    ...
+```
+
+**Two versions gated this and both were wrong:**
+- v4.3 gated it on `not selected_only` → Medium picker inert.
+- v4.6 gated it on `not selected_only` again while "fixing scope" → toonified 13 materials
+  and applied no look.
+
+Never condition the look write on the conversion scope.
+
+**What isolation actually means:** an object **never toonified** keeps its Principled
+material and is unaffected. An object **already toonified** reads the scene medium and
+follows it — that is inherent to a scene-wide medium, not a bug. If a character must keep a
+different look, it needs its own `p25d_obj` pin, and only the 9 scalar keys can be pinned.

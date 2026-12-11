@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 6),
+    "version": (4, 7),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -1149,7 +1149,19 @@ class DA_OT_Painterly(Operator):
             except Exception:
                 scene_objects = [o for o in context.scene.objects if o.type == 'MESH']
 
-        if not self.selected_only and (p25d_medium_key or p25d_preset_key):
+        # ALWAYS write the look, scoped or not — exactly like Painterly's
+        # P25D_OT_all, which has no special case:
+        #
+        #     scope = "SELECTED" if sc.p25d.only_selected else "ALL"
+        #     bpy.ops.p25d.toonify(scope=scope)   # only this is scoped
+        #     ... _apply_all(sc)                  # scene values, always
+        #
+        # v4.6 wrongly skipped this when selected_only was on, so Step 5
+        # toonified the object but applied no look at all: "toonified 13
+        # material(s) ... Objects outside the scope keep their original
+        # materials" with nothing crayon. The look must always be set; scope only
+        # decides which materials get converted.
+        if p25d_medium_key or p25d_preset_key:
             # preset before medium: apply_preset() deletes _var_base, which
             # apply_medium() populated.
             if p25d_preset_key is not None:
@@ -1249,13 +1261,19 @@ class DA_OT_Painterly(Operator):
 
         scope_names = ", ".join(o.name for o in objects[:6]) + (
             " ..." if len(objects) > 6 else "")
+        already = [o.name for o in context.scene.objects
+                   if o.type == 'MESH' and o not in objects
+                   and any(n.type == 'GROUP' and n.node_tree
+                           and 'P25D Toon' in n.node_tree.name
+                           for s_ in o.material_slots if s_.material
+                           and s_.material.node_tree
+                           for n in s_.material.node_tree.nodes)]
         self.report({'INFO'},
             f"Toonified {done} material(s) on {len(objects)} object(s): {scope_names}. "
-            f"Scope: {'SELECTED ONLY' if self.selected_only else 'WHOLE SCENE'}. "
-            f"Look: {self.medium}/{self.preset}"
-            + ("" if self.selected_only
-               else f" -> scene.p25d.medium = {p25d_scene.medium}")
-            + ". Objects outside the scope keep their original materials."
+            f"Look -> scene.p25d.{p25d_scene.medium}/{p25d_scene.preset} "
+            f"(the look is scene-wide, so any other already-painterly object picks it up too"
+            + (f": {', '.join(already[:4])}" if already else "")
+            + "). Objects never toonified stay untouched."
         )
         return {'FINISHED'}
 
