@@ -1,0 +1,1017 @@
+bl_info = {
+    "name": "Dead Air — Pipeline Tools",
+    "author": "Dead Air Pipeline",
+    "version": (3, 3),
+    "blender": (5, 2, 0),
+    "category": "Material",
+    "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
+}
+
+import bpy
+import os
+import math
+from bpy.props import PointerProperty, EnumProperty, FloatVectorProperty, StringProperty, BoolProperty
+from bpy.types import Panel, Operator, PropertyGroup
+
+
+SHADOW_COLORS = {
+    'skin':    (0.10, 0.07, 0.12),
+    'cloth':   (0.05, 0.04, 0.10),
+    'rock':    (0.08, 0.06, 0.12),
+    'prop':    (0.08, 0.06, 0.12),
+    'default': (0.08, 0.06, 0.12),
+}
+
+OUTLINE_MAT_NAMES = {'NPR_M_Outline', 'NPR_Outline_Black', 'NPR_InvertedHull'}
+SKIP_MAT_NAMES = {'NPR_M_Outline', 'NPR_Outline_Black', 'NPR_InvertedHull', 'ST_Outline'}
+
+ACCURIG_EXPORT_DIR = r'D:\BlenderBot\projects\dead-air\source\characters'
+
+ACCURIG_EXCLUDE_KEYWORDS = [
+    'cape', 'sword', 'dragon', 'weapon', 'prop', 'background',
+    'floor', 'wall', 'room', 'environment', 'env', 'light',
+    'original', 'rigged', 'backup', 'old', 'ref',
+]
+
+HEAD_BONE_CANDIDATES = [
+    'J_Bip_C_Head', 'CC_Base_Head', 'head', 'Head', 'HEAD',
+]
+
+def find_character_armature(context):
+    active = context.active_object
+    if active and active.type == 'ARMATURE':
+        return active
+    arms = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+    if not arms:
+        return None
+    return max(arms, key=lambda a: len(a.data.bones))
+
+def find_head_bone(armature_obj):
+    bones = armature_obj.data.bones
+    for name in HEAD_BONE_CANDIDATES:
+        b = bones.get(name)
+        if b:
+            return name
+    for b in bones:
+        if 'head' in b.name.lower():
+            return b.name
+    return None
+
+def is_excluded_from_accurig(obj_name):
+    low = obj_name.lower()
+    return any(kw in low for kw in ACCURIG_EXCLUDE_KEYWORDS)
+
+def force_opaque(objects):
+    fixed = 0
+    for obj in objects:
+        if not obj or obj.type != 'MESH':
+            continue
+        for slot in obj.material_slots:
+            mat = slot.material
+            if not mat or is_outline_mat(mat):
+                continue
+            try:
+                if hasattr(mat, 'surface_render_method'):
+                    valid = [i.identifier for i in bpy.types.Material.bl_rna.properties['surface_render_method'].enum_items]
+                    target = 'OPAQUE' if 'OPAQUE' in valid else 'DITHERED'
+                    if mat.surface_render_method != target:
+                        mat.surface_render_method = target
+                        fixed += 1
+                elif getattr(mat, 'blend_method', 'OPAQUE') != 'OPAQUE':
+                    mat.blend_method = 'OPAQUE'
+                    fixed += 1
+            except Exception:
+                pass
+    return fixed
+
+
+# ---------------------------------------------------------------------------
+# VROID PREP — A
+# ---------------------------------------------------------------------------
+class DA_OT_LinkHead(Operator):
+    bl_idname  = "da.link_head"
+    bl_label   = "A — Link Head to Body"
+    bl_description = (
+        "Scans the scene. If a character armature exists, parents any unparented "
+        "selected meshes to its head bone. If no armature yet, reports what is "
+        "unparented so you know what goes to AccuRIG."
+    )
+
+    def execute(self, context):
+        arm_obj = find_character_armature(context)
+        if not arm_obj:
+            unparented = [
+                o for o in bpy.data.objects
+                if o.type == 'MESH' and o.parent is None
+                and o.name in context.view_layer.objects
+                and not is_excluded_from_accurig(o.name)
+            ]
+            if unparented:
+                self.report({'INFO'}, f"No armature found. Unparented meshes ready for AccuRIG: {[o.name for o in unparented]}")
+            else:
+                self.report({'INFO'}, "No armature found and no unparented meshes — scene looks ready.")
+            return {'FINISHED'}
+
+        head_bone_name = find_head_bone(arm_obj)
+        if not head_bone_name:
+            self.report({'WARNING'}, f"Armature '{arm_obj.name}' has no recognisable head bone.")
+            return {'CANCELLED'}
+
+        selected = [o for o in context.selected_objects if o.type == 'MESH' and o.parent != arm_obj]
+        if not selected:
+            selected = [
+                o for o in bpy.data.objects
+                if o.type == 'MESH' and o.parent != arm_obj
+                and o.name in context.view_layer.objects
+                and not is_excluded_from_accurig(o.name)
+            ]
+
+        if not selected:
+            self.report({'WARNING'}, "All meshes already parented to armature — nothing to link.")
+            return {'FINISHED'}
+
+        done = []
+        for obj in selected:
+            world_mat = obj.matrix_world.copy()
+            obj.parent = arm_obj
+            obj.parent_type = 'BONE'
+            obj.parent_bone = head_bone_name
+            bpy.context.view_layer.update()
+            obj.matrix_world = world_mat
+            done.append(obj.name)
+
+        self.report({'INFO'}, f"Linked to '{head_bone_name}' on '{arm_obj.name}': {', '.join(done)}.")
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
+# VROID PREP — B
+# ---------------------------------------------------------------------------
+class DA_OT_PackPrep(Operator):
+    bl_idname  = "da.pack_prep"
+    bl_label   = "B — Pack & Prep"
+    bl_description = "Pack all textures into the .blend. Apply scale. Report issues."
+
+    def execute(self, context):
+        issues, done = [], []
+        packed = 0
+        for img in bpy.data.images:
+            if img.packed_file:
+                continue
+            if img.filepath:
+                try:
+                    img.pack()
+                    packed += 1
+                except Exception as e:
+                    issues.append(f"Could not pack image '{img.name}': {e}")
+        done.append(f"Packed {packed} image(s) into .blend")
+
+        needs_scale = []
+        for obj in bpy.data.objects:
+            if obj.type not in {'MESH', 'ARMATURE'}:
+                continue
+            if is_excluded_from_accurig(obj.name):
+                continue
+            if any(abs(s - 1.0) > 0.001 for s in obj.scale):
+                needs_scale.append(obj.name)
+
+        if needs_scale:
+            bpy.ops.object.select_all(action='DESELECT')
+            for name in needs_scale:
+                obj = bpy.data.objects.get(name)
+                if obj and obj.name in context.view_layer.objects:
+                    obj.select_set(True)
+                    context.view_layer.objects.active = obj
+            bpy.ops.object.transform_apply(scale=True)
+            done.append(f"Applied scale on: {', '.join(needs_scale)}")
+        else:
+            done.append("All scales already 1.0")
+
+        for obj in bpy.data.objects:
+            if obj.type == 'MESH' and len(obj.material_slots) == 0:
+                issues.append(f"'{obj.name}' has no materials")
+
+        if not bpy.data.filepath:
+            issues.append("File is unsaved")
+
+        for d in done:
+            self.report({'INFO'}, f"✓ {d}")
+        for i in issues:
+            self.report({'WARNING'}, f"⚠ {i}")
+        self.report({'INFO'}, "Pack & Prep done.")
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
+# VROID PREP — C
+# ---------------------------------------------------------------------------
+class DA_OT_ExportAccuRIG(Operator):
+    bl_idname  = "da.export_accurig"
+    bl_label   = "C — Export for AccuRIG"
+    bl_description = "Export mesh objects as FBX to the Dead Air characters folder."
+
+    def execute(self, context):
+        user_selected = [o for o in context.selected_objects
+                         if o.type == 'MESH' and not is_excluded_from_accurig(o.name)]
+        bpy.ops.object.select_all(action='DESELECT')
+
+        def uses_armature(obj, arm):
+            if obj.parent == arm:
+                return True
+            for mod in obj.modifiers:
+                if mod.type == 'ARMATURE' and mod.object == arm:
+                    return True
+            return False
+
+        all_meshes = [
+            o for o in bpy.data.objects
+            if o.type == 'MESH' and o.name in context.view_layer.objects
+            and not is_excluded_from_accurig(o.name)
+        ]
+
+        if user_selected:
+            meshes = user_selected
+        else:
+            arm_obj = find_character_armature(context)
+            if arm_obj:
+                meshes = [o for o in all_meshes if uses_armature(o, arm_obj)]
+                if not meshes:
+                    meshes = [o for o in all_meshes if o.parent is None]
+            else:
+                meshes = all_meshes
+
+        meshes = [o for o in meshes if o.type == 'MESH']
+        if not meshes:
+            self.report({'ERROR'}, "Nothing to export.")
+            return {'CANCELLED'}
+
+        for obj in meshes:
+            obj.select_set(True)
+
+        blend_name = os.path.splitext(os.path.basename(bpy.data.filepath))[0] if bpy.data.filepath else "character_export"
+        export_path = os.path.join(ACCURIG_EXPORT_DIR, f"{blend_name}_for_accurig.fbx")
+        tex_dir = os.path.join(ACCURIG_EXPORT_DIR, f"{blend_name}_for_accurig.fbm")
+        os.makedirs(ACCURIG_EXPORT_DIR, exist_ok=True)
+        os.makedirs(tex_dir, exist_ok=True)
+
+        saved_slots = []
+        for obj in meshes:
+            for i, slot in enumerate(obj.material_slots):
+                mat = slot.material
+                if not mat or not mat.node_tree or '(Instance)' not in mat.name:
+                    continue
+                nodes = mat.node_tree.nodes
+                tex_node = next((n for n in nodes if n.type == 'TEX_IMAGE' and n.image and n.image.has_data), None)
+                if not tex_node:
+                    continue
+                export_mat = bpy.data.materials.new(name=f"_EXP_{mat.name}")
+                export_mat.use_nodes = True
+                en, el = export_mat.node_tree.nodes, export_mat.node_tree.links
+                en.clear()
+                out = en.new('ShaderNodeOutputMaterial')
+                bsdf = en.new('ShaderNodeBsdfPrincipled')
+                tex = en.new('ShaderNodeTexImage')
+                tex.image = tex_node.image
+                el.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
+                el.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
+                obj.material_slots[i].material = export_mat
+                saved_slots.append((obj, i, mat, export_mat.name))
+
+        unpacked = 0
+        for img in bpy.data.images:
+            if img.name in ('Render Result', 'Viewer Node') or not img.packed_file:
+                continue
+            img_name = bpy.path.clean_name(img.name)
+            if not img_name.lower().endswith(('.png', '.jpg', '.jpeg')):
+                img_name += '.png'
+            try:
+                img.filepath_raw = os.path.join(tex_dir, img_name)
+                img.file_format = 'PNG'
+                img.save()
+                unpacked += 1
+            except Exception:
+                pass
+
+        bpy.ops.object.select_all(action='DESELECT')
+        for obj in meshes:
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+        bpy.ops.object.transform_apply(scale=True)
+        bpy.ops.object.select_all(action='DESELECT')
+        for obj in meshes:
+            obj.select_set(True)
+
+        try:
+            bpy.ops.export_scene.fbx(
+                filepath=export_path, use_selection=True, object_types={'MESH'},
+                use_mesh_modifiers=True, add_leaf_bones=False,
+                path_mode='COPY', embed_textures=True,
+                axis_forward='-Z', axis_up='Y', global_scale=1.0,
+            )
+            self.report({'INFO'}, f"Exported to: {export_path}")
+        except Exception as e:
+            self.report({'ERROR'}, f"Export failed: {e}")
+            return {'CANCELLED'}
+
+        for obj, slot_index, orig_mat, exp_name in saved_slots:
+            obj.material_slots[slot_index].material = orig_mat
+            exp = bpy.data.materials.get(exp_name)
+            if exp:
+                bpy.data.materials.remove(exp)
+
+        self.report({'INFO'}, "Original materials restored.")
+        return {'FINISHED'}
+
+
+def is_outline_mat(mat):
+    if not mat:
+        return False
+    return (mat.name in SKIP_MAT_NAMES
+            or mat.name.startswith('NPR_')
+            or mat.name.startswith('ST_'))
+
+def guess_shadow_color(mat_name, has_texture, base_color):
+    name = mat_name.lower()
+    if any(k in name for k in ['skin', 'body', 'face', 'head']):
+        return SHADOW_COLORS['skin']
+    if any(k in name for k in ['cloth', 'shirt', 'pants', 'jacket', 'fabric']):
+        return SHADOW_COLORS['cloth']
+    if any(k in name for k in ['metal', 'chrome', 'armor', 'rock', 'stone']):
+        return SHADOW_COLORS['rock']
+    return SHADOW_COLORS['default']
+
+def get_selected_meshes(context):
+    return [obj for obj in context.selected_objects if obj.type == 'MESH']
+
+def guess_surface_type(nodes):
+    for n in nodes:
+        if n.type == 'TEX_IMAGE' and n.image and n.image.has_data:
+            return 'PBR'
+    return 'FLAT'
+
+def get_base_color(mat):
+    if not mat.node_tree:
+        return ('FLAT', (0.8, 0.8, 0.8))
+    nodes = mat.node_tree.nodes
+    principled = next((n for n in nodes if n.type == 'BSDF_PRINCIPLED'), None)
+    if principled:
+        base = principled.inputs['Base Color']
+        if base.links:
+            src = base.links[0].from_node
+            if src.type == 'TEX_IMAGE':
+                return ('TEXTURE', src)
+        return ('FLAT', tuple(base.default_value[:3]))
+    return ('FLAT', (0.8, 0.8, 0.8))
+
+
+class DA_MaterialData(PropertyGroup):
+    mat_name:     StringProperty()
+    surface_type: StringProperty()
+    shadow_r:     bpy.props.FloatProperty(default=0.08)
+    shadow_g:     bpy.props.FloatProperty(default=0.06)
+    shadow_b:     bpy.props.FloatProperty(default=0.12)
+    scanned:      bpy.props.BoolProperty(default=False)
+
+class DA_Properties(PropertyGroup):
+    current_mat_index: bpy.props.IntProperty(default=0)
+
+
+# ---------------------------------------------------------------------------
+# BUTTON 1 — SCAN
+# ---------------------------------------------------------------------------
+class DA_OT_Scan(Operator):
+    bl_idname = "da.scan"
+    bl_label = "1 — Scan Object"
+    bl_description = "Read every material on the selected object. No changes made."
+
+    def execute(self, context):
+        objects = get_selected_meshes(context)
+        if not objects:
+            self.report({'ERROR'}, "Select at least one mesh object first.")
+            return {'CANCELLED'}
+
+        for obj in objects:
+            lines = [f"Object: {obj.name}  |  Scale: {[round(s,3) for s in obj.scale]}"]
+            if any(abs(s - 1.0) > 0.001 for s in obj.scale):
+                lines.append("  WARNING: Scale not 1.0 — apply first (Ctrl+A > Scale)")
+            for i, slot in enumerate(obj.material_slots):
+                mat = slot.material
+                if not mat:
+                    lines.append(f"  Slot {i}: empty")
+                    continue
+                nodes = mat.node_tree.nodes if mat.node_tree else []
+                surface = guess_surface_type(nodes)
+                color_type, color_val = get_base_color(mat)
+                shadow = guess_shadow_color(mat.name, surface == 'PBR', color_val)
+                has_p25d  = any(n.type == 'GROUP' and n.node_tree and 'P25D' in n.node_tree.name for n in nodes)
+                has_shade = any(n.type == 'ShaderNodeEnsoShadeInfo' for n in nodes)
+                has_cel   = any(n.type == 'ShaderNodeEnsoCelBands' for n in nodes)
+                mat["da_surface_type"] = surface
+                mat["da_shadow_color"] = list(shadow)
+                mat["da_scanned"] = True
+                col_desc = (f"PBR texture: {color_val.image.name if color_val.image else 'no image'}"
+                            if color_type == 'TEXTURE'
+                            else f"Flat color: ({round(color_val[0],2)}, {round(color_val[1],2)}, {round(color_val[2],2)})")
+                status = []
+                if has_p25d:  status.append("P25D present")
+                if has_shade: status.append("Ens\u014d ShadeInfo present")
+                if has_cel:   status.append("Ens\u014d CelBands present")
+                lines.append(f"  Mat {i}: {mat.name}")
+                lines.append(f"    Surface: {surface}  |  {col_desc}")
+                lines.append(f"    Shadow: ({round(shadow[0],2)}, {round(shadow[1],2)}, {round(shadow[2],2)})")
+                lines.append(f"    Existing: {', '.join(status) if status else 'clean'}")
+            for l in lines:
+                self.report({'INFO'}, l)
+        self.report({'INFO'}, f"Scan complete — {len(objects)} object(s) ready.")
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
+# BUTTON 2 — STRIP
+# ---------------------------------------------------------------------------
+class DA_OT_Strip(Operator):
+    bl_idname = "da.strip"
+    bl_label = "2 — Strip Old Nodes"
+    bl_description = "Remove P25D and Ens\u014d nodes. Set EEVEE + Standard."
+
+    def execute(self, context):
+        objects = get_selected_meshes(context)
+        if not objects:
+            self.report({'ERROR'}, "No mesh objects selected.")
+            return {'CANCELLED'}
+        enso_types = {
+            'ShaderNodeEnsoShadeInfo', 'ShaderNodeEnsoCelBands',
+            'ShaderNodeEnsoScreenRim', 'ShaderNodeEnsoLightRim',
+            'ShaderNodeEnsoCurvature', 'ShaderNodeEnsoSmoothNormals',
+        }
+        total_removed = 0
+        for obj in objects:
+            for mod_name in ('NPR_Outline', 'NPR_InvertedHull'):
+                mod = obj.modifiers.get(mod_name)
+                if mod:
+                    obj.modifiers.remove(mod)
+            for mat_name in ('NPR_M_Outline', 'NPR_Outline_Black', 'NPR_InvertedHull'):
+                for i, slot in enumerate(obj.material_slots):
+                    if slot.material and slot.material.name == mat_name:
+                        context.view_layer.objects.active = obj
+                        obj.active_material_index = i
+                        bpy.ops.object.material_slot_remove()
+                        break
+            for slot in obj.material_slots:
+                mat = slot.material
+                if not mat or not mat.node_tree:
+                    continue
+                nodes = mat.node_tree.nodes
+                to_remove = [
+                    n for n in nodes
+                    if n.type in enso_types
+                    or (n.type == 'GROUP' and n.node_tree and 'P25D' in n.node_tree.name)
+                    or n.name.startswith("DA_")
+                ]
+                for n in to_remove:
+                    nodes.remove(n)
+                    total_removed += 1
+        context.scene.render.engine = 'BLENDER_EEVEE'
+        context.scene.view_settings.view_transform = 'Standard'
+        n_op = force_opaque(objects)
+        self.report({'INFO'}, f"Stripped {total_removed} nodes. {n_op} material(s) forced OPAQUE.")
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
+# BUTTON 3 — BASE COLOR
+# ---------------------------------------------------------------------------
+class DA_OT_BaseColor(Operator):
+    bl_idname = "da.base_color"
+    bl_label = "3 — Set Base Color"
+    bl_description = "Keeps PBR texture or flat color. Adds DA_CelMix per material."
+
+    def execute(self, context):
+        objects = get_selected_meshes(context)
+        if not objects:
+            self.report({'ERROR'}, "No mesh objects selected.")
+            return {'CANCELLED'}
+        done = 0
+        for obj in objects:
+            for slot in obj.material_slots:
+                mat = slot.material
+                if not mat or not mat.node_tree or is_outline_mat(mat):
+                    continue
+                if not mat.get("da_scanned"):
+                    self.report({'WARNING'}, f"{mat.name}: not scanned — run Step 1 first.")
+                    continue
+                nodes, links = mat.node_tree.nodes, mat.node_tree.links
+                shadow = mat.get("da_shadow_color", [0.08, 0.06, 0.12])
+                old = nodes.get("DA_CelMix")
+                if old:
+                    nodes.remove(old)
+                mix = nodes.new(type='ShaderNodeMix')
+                mix.name = "DA_CelMix"
+                mix.data_type = 'RGBA'
+                mix.location = (-200, 0)
+                mix.inputs[6].default_value = (*shadow, 1.0)
+                color_type, color_val = get_base_color(mat)
+                if color_type == 'TEXTURE':
+                    links.new(color_val.outputs['Color'], mix.inputs[7])
+                else:
+                    mix.inputs[7].default_value = (*color_val, 1.0)
+                done += 1
+        self.report({'INFO'}, f"Base color set on {done} material(s).")
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
+# BUTTON 4 — ENSŌ CEL
+# ---------------------------------------------------------------------------
+class DA_OT_EnsoCel(Operator):
+    bl_idname = "da.enso_cel"
+    bl_label = "4 — Apply Ens\u014d Cel"
+    bl_description = "Add ShadeInfo + CelBands. Wire into DA_CelMix."
+
+    def execute(self, context):
+        objects = get_selected_meshes(context)
+        if not objects:
+            self.report({'ERROR'}, "No mesh objects selected.")
+            return {'CANCELLED'}
+        done = 0
+        for obj in objects:
+            for slot in obj.material_slots:
+                mat = slot.material
+                if not mat or not mat.node_tree or is_outline_mat(mat):
+                    continue
+                nodes, links = mat.node_tree.nodes, mat.node_tree.links
+                mix = nodes.get("DA_CelMix")
+                if not mix:
+                    self.report({'WARNING'}, f"{mat.name}: DA_CelMix missing — run Step 3 first.")
+                    continue
+                for n in [n for n in nodes if n.type in {'ShaderNodeEnsoShadeInfo', 'ShaderNodeEnsoCelBands'}]:
+                    nodes.remove(n)
+                shade = nodes.new(type='ShaderNodeEnsoShadeInfo')
+                shade.name = "DA_ShadeInfo"
+                shade.location = (-600, 0)
+                cel = nodes.new(type='ShaderNodeEnsoCelBands')
+                cel.name = "DA_CelBands"
+                cel.location = (-400, 0)
+                cel.inputs['Bands'].default_value = 2.0
+                cel.inputs['Threshold'].default_value = 0.5
+                links.new(shade.outputs['Shade'], cel.inputs['Value'])
+                links.new(cel.outputs['Shade'], mix.inputs['Factor'])
+                done += 1
+        self.report({'INFO'}, f"Ens\u014d CelBands wired on {done} material(s). {force_opaque(objects)} OPAQUE.")
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
+# BUTTON 5 — PAINTERLY
+# ---------------------------------------------------------------------------
+
+SHADOW_PRESETS = {
+    'GG_HARD': {
+        'threshold': 0.50, 'softness': 0.02, 'shadow_hue_shift': 0.72,
+        'shadow_saturation': 1.40, 'shadow_value': 0.35, 'shadow_tint_amount': 0.45,
+        'shadow_tint': (0.08, 0.05, 0.18, 1.0), 'lit_value': 1.10,
+        'rim_strength': 0.60, 'rim_color': (0.4, 0.6, 1.0, 1.0),
+    },
+    'SOFT_ANIME': {
+        'threshold': 0.45, 'softness': 0.20, 'shadow_hue_shift': 0.05,
+        'shadow_saturation': 1.10, 'shadow_value': 0.55, 'shadow_tint_amount': 0.30,
+        'shadow_tint': (0.18, 0.08, 0.05, 1.0), 'lit_value': 1.00,
+        'rim_strength': 0.05, 'rim_color': (1.0, 0.95, 0.85, 1.0),
+    },
+    'SKIN': {
+        'threshold': 0.40, 'softness': 0.35, 'shadow_hue_shift': 0.03,
+        'shadow_saturation': 1.20, 'shadow_value': 0.60, 'shadow_tint_amount': 0.50,
+        'shadow_tint': (0.25, 0.08, 0.04, 1.0), 'lit_value': 1.05,
+        'rim_strength': 0.15, 'rim_color': (1.0, 0.85, 0.70, 1.0),
+    },
+    'METAL': {
+        'threshold': 0.52, 'softness': 0.01, 'shadow_hue_shift': 0.60,
+        'shadow_saturation': 0.80, 'shadow_value': 0.25, 'shadow_tint_amount': 0.35,
+        'shadow_tint': (0.05, 0.08, 0.20, 1.0), 'lit_value': 1.20,
+        'rim_strength': 0.80, 'rim_color': (0.7, 0.85, 1.0, 1.0),
+    },
+    'FABRIC': {
+        'threshold': 0.48, 'softness': 0.15, 'shadow_hue_shift': 0.04,
+        'shadow_saturation': 0.90, 'shadow_value': 0.50, 'shadow_tint_amount': 0.25,
+        'shadow_tint': (0.15, 0.10, 0.06, 1.0), 'lit_value': 1.00,
+        'rim_strength': 0.00, 'rim_color': (1.0, 1.0, 1.0, 1.0),
+    },
+    'FLAT': {
+        'threshold': 1.00, 'softness': 0.00, 'shadow_hue_shift': 0.00,
+        'shadow_saturation': 1.00, 'shadow_value': 1.00, 'shadow_tint_amount': 0.00,
+        'shadow_tint': (0.0, 0.0, 0.0, 1.0), 'lit_value': 1.00,
+        'rim_strength': 0.00, 'rim_color': (1.0, 1.0, 1.0, 1.0),
+    },
+}
+
+_P25D_VALUE_NODES = {
+    'threshold': 'P25D Fallback threshold', 'softness': 'P25D Fallback softness',
+    'shadow_hue_shift': 'P25D Fallback shadow_hue_shift',
+    'shadow_saturation': 'P25D Fallback shadow_saturation',
+    'shadow_value': 'P25D Fallback shadow_value',
+    'shadow_tint_amount': 'P25D Fallback shadow_tint_amount',
+    'lit_value': 'P25D Fallback lit_value', 'rim_strength': 'P25D Fallback rim_strength',
+}
+_P25D_RGB_NODES = {
+    'shadow_tint': 'P25D Fallback shadow_tint',
+    'rim_color':   'P25D Fallback rim_color',
+}
+
+def apply_shadow_preset(objects, preset_key):
+    if preset_key == 'NONE' or preset_key not in SHADOW_PRESETS:
+        return 0
+    data = SHADOW_PRESETS[preset_key]
+    changed = 0
+    for obj in objects:
+        if not obj or obj.type != 'MESH':
+            continue
+        for slot in obj.material_slots:
+            mat = slot.material
+            if not mat or not mat.node_tree or is_outline_mat(mat):
+                continue
+            nodes = mat.node_tree.nodes
+            p25d = next((n for n in nodes if n.type == 'GROUP'
+                         and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
+            if not p25d:
+                continue
+            inner = p25d.node_tree.nodes
+            for key, node_name in _P25D_VALUE_NODES.items():
+                if key in data:
+                    n = inner.get(node_name)
+                    if n:
+                        n.outputs[0].default_value = data[key]
+            for key, node_name in _P25D_RGB_NODES.items():
+                if key in data:
+                    n = inner.get(node_name)
+                    if n:
+                        n.outputs[0].default_value = data[key]
+            changed += 1
+    return changed
+
+
+class DA_OT_Painterly(Operator):
+    bl_idname  = "da.painterly"
+    bl_label   = "5 — Apply Painterly"
+    bl_description = "Apply Painterly toon to selected objects. Per-character style, scene restored after."
+
+    preset: EnumProperty(
+        name="Preset",
+        items=[
+            ('BLUE_HOUR_NIGHT', "Blue-hour Night", ""),
+            ('GOLDEN_HOUR',     "Golden Hour",     ""),
+            ('PASTEL_SWEETS',   "Pastel Sweets",   ""),
+            ('STORYBOOK_DAY',   "Storybook Day",   ""),
+            ('CLEAN_PRODUCT',   "Clean / Product", ""),
+        ],
+        default='BLUE_HOUR_NIGHT',
+    )
+
+    medium: EnumProperty(
+        name="Medium",
+        items=[
+            ('ANIME',    "Anime Cel",       ""),
+            ('OIL',      "Oil Paint",       ""),
+            ('GOUACHE',  "Gouache",         ""),
+            ('WATER',    "Watercolour",     ""),
+            ('CRAYON',   "Crayon",          ""),
+            ('PENCIL',   "Coloured Pencil", ""),
+        ],
+        default='ANIME',
+    )
+
+    apply_post: BoolProperty(
+        name="Apply Post FX (scene-wide)",
+        description="Applies Painterly compositor effects to the WHOLE scene.",
+        default=False,
+    )
+
+    shadow_style: EnumProperty(
+        name="Shadow Style",
+        items=[
+            ('NONE',       "None — keep as-is",  ""),
+            ('GG_HARD',    "GG Hard",             ""),
+            ('SOFT_ANIME', "Soft Anime",          ""),
+            ('SKIN',       "Subsurface Skin",     ""),
+            ('METAL',      "Metal",               ""),
+            ('FABRIC',     "Fabric",              ""),
+            ('FLAT',       "Flat",                ""),
+        ],
+        default='NONE',
+    )
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=340)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(self, "preset")
+        layout.prop(self, "medium")
+        layout.separator()
+        layout.prop(self, "shadow_style")
+        layout.separator()
+        layout.prop(self, "apply_post")
+        if self.apply_post:
+            box = layout.box()
+            box.label(text="\u26a0 Post FX affects the whole scene,", icon='ERROR')
+            box.label(text="   not just selected objects.")
+
+    def execute(self, context):
+        objects = get_selected_meshes(context)
+        scene   = context.scene
+
+        if not objects:
+            self.report({'ERROR'}, "No mesh objects selected.")
+            return {'CANCELLED'}
+
+        MEDIUM_FALLBACKS = {
+            'ANIME':      {'stroke_strength': 0.0,  'stroke_stretch': 0.35, 'base_stroke': 0.0,
+                           'softness': 0.015, 'albedo_flatten': 0.15,
+                           'shadow_value': 0.55, 'rim_strength': 0.12, 'light_influence': 0.2},
+            'OIL':        {'stroke_strength': 0.7,  'stroke_stretch': 0.35, 'base_stroke': 0.2,
+                           'softness': 0.05,  'albedo_flatten': 0.15,
+                           'shadow_value': 0.55, 'rim_strength': 0.12, 'light_influence': 0.2},
+            'GOUACHE':    {'stroke_strength': 0.45, 'stroke_stretch': 0.35, 'base_stroke': 0.1,
+                           'softness': 0.03,  'albedo_flatten': 0.15,
+                           'shadow_value': 0.55, 'rim_strength': 0.12, 'light_influence': 0.2},
+            'WATERCOLOR': {'stroke_strength': 0.3,  'stroke_stretch': 0.35, 'base_stroke': 0.05,
+                           'softness': 0.12,  'albedo_flatten': 0.1,
+                           'shadow_value': 0.6,  'rim_strength': 0.08, 'light_influence': 0.25},
+            'CRAYON':     {'stroke_strength': 0.9,  'stroke_stretch': 0.2,  'base_stroke': 0.2,
+                           'softness': 0.05,  'albedo_flatten': 0.2,
+                           'shadow_value': 0.5,  'rim_strength': 0.1,  'light_influence': 0.2},
+            'PENCIL':     {'stroke_strength': 0.12, 'stroke_stretch': 0.35, 'base_stroke': 0.05,
+                           'softness': 0.1,   'albedo_flatten': 0.12,
+                           'shadow_value': 0.58, 'rim_strength': 0.06, 'light_influence': 0.15},
+        }
+
+        preset_map = {
+            'BLUE_HOUR_NIGHT': 'NIGHT', 'GOLDEN_HOUR': 'GOLDEN',
+            'PASTEL_SWEETS': 'PASTEL', 'STORYBOOK_DAY': 'DAY', 'CLEAN_PRODUCT': 'CLEAN',
+        }
+        medium_map = {
+            'ANIME': 'ANIME', 'OIL': 'OIL', 'GOUACHE': 'GOUACHE',
+            'WATER': 'WATERCOLOR', 'CRAYON': 'CRAYON', 'PENCIL': 'PENCIL',
+        }
+
+        p25d_scene = scene.p25d
+        p25d_medium_key = medium_map.get(self.medium, 'ANIME')
+        p25d_preset_key = preset_map.get(self.preset, 'NIGHT')
+
+        # ── Step 1: Snapshot ALL scene.p25d values ───────────────────────────
+        _SKIP = {'rna_type', 'key_light', 'light_scale', 'stroke_phase',
+                 'ambient_level', 'alive', 'preset', 'medium',
+                 'only_selected', 'outline_enable'}
+        snap = {}
+        for prop_name in p25d_scene.bl_rna.properties.keys():
+            if prop_name in _SKIP:
+                continue
+            if p25d_scene.bl_rna.properties[prop_name].is_readonly:
+                continue
+            try:
+                v = getattr(p25d_scene, prop_name)
+                snap[prop_name] = tuple(v) if hasattr(v, '__len__') else v
+            except Exception:
+                pass
+        saved_medium        = p25d_scene.medium
+        saved_preset        = p25d_scene.preset
+        saved_only_selected = p25d_scene.only_selected
+
+        # ── Step 2: Select only target meshes ────────────────────────────────
+        for o in bpy.context.scene.objects:
+            o.select_set(False)
+        for obj in objects:
+            obj.select_set(True)
+        if objects:
+            bpy.context.view_layer.objects.active = objects[0]
+
+        # ── Step 3: Make materials single-user ───────────────────────────────
+        for obj in objects:
+            for i, slot in enumerate(obj.material_slots):
+                mat = slot.material
+                if mat and mat.users > 1 and not is_outline_mat(mat):
+                    obj.material_slots[i].material = mat.copy()
+
+        # ── Step 4: Apply medium/preset to scene, then toonify ───────────────
+        p25d_scene.medium        = p25d_medium_key
+        p25d_scene.preset        = p25d_preset_key
+        p25d_scene.only_selected = True
+        try:
+            p25d_scene.outline_enable = False
+        except Exception:
+            pass
+
+        toonify_ok = False
+        try:
+            bpy.ops.p25d.toonify()
+            toonify_ok = True
+        except Exception as e:
+            self.report({'ERROR'}, f"Painterly toonify error: {e}")
+
+        if not toonify_ok:
+            p25d_scene.medium        = saved_medium
+            p25d_scene.preset        = saved_preset
+            p25d_scene.only_selected = saved_only_selected
+            return {'CANCELLED'}
+
+        # ── Step 5: Private node group per character ──────────────────────────
+        shared_ng = bpy.data.node_groups.get('P25D Toon')
+        fallbacks = MEDIUM_FALLBACKS.get(p25d_medium_key, MEDIUM_FALLBACKS['ANIME'])
+        done = 0
+
+        for obj in objects:
+            private_ng_name = f"P25D Toon_{obj.name}"
+            old = bpy.data.node_groups.get(private_ng_name)
+            if old:
+                bpy.data.node_groups.remove(old)
+
+            if shared_ng:
+                private_ng = shared_ng.copy()
+                private_ng.name = private_ng_name
+                for prop_key, val in fallbacks.items():
+                    n = private_ng.nodes.get(f"P25D Fallback {prop_key}")
+                    if n:
+                        try:
+                            n.outputs[0].default_value = float(val)
+                        except Exception:
+                            pass
+            else:
+                private_ng = None
+
+            for slot in obj.material_slots:
+                mat = slot.material
+                if not mat or not mat.node_tree or is_outline_mat(mat):
+                    continue
+                nodes = mat.node_tree.nodes
+                links = mat.node_tree.links
+
+                p25d_node = next(
+                    (n for n in nodes if n.type == 'GROUP'
+                     and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
+                output = next((n for n in nodes if n.type == 'OUTPUT_MATERIAL'), None)
+
+                if not p25d_node or not output:
+                    self.report({'WARNING'}, f"{mat.name}: P25D Toon node missing — skipping.")
+                    continue
+
+                if private_ng:
+                    p25d_node.node_tree = private_ng
+
+                color_type, color_val = get_base_color(mat)
+                if color_type == 'TEXTURE':
+                    links.new(color_val.outputs['Color'], p25d_node.inputs['Base Color'])
+                else:
+                    base_input = p25d_node.inputs.get('Base Color')
+                    if base_input:
+                        for lnk in list(base_input.links):
+                            links.remove(lnk)
+                        base_input.default_value = (*color_val, 1.0)
+
+                links.new(p25d_node.outputs[0], output.inputs['Surface'])
+                done += 1
+
+            if hasattr(obj, 'p25d_obj'):
+                ov = obj.p25d_obj
+                for k, v in {
+                    'stroke_strength': fallbacks.get('stroke_strength', 0.0),
+                    'stroke_scale':    12.0,
+                    'shadow_value':    fallbacks.get('shadow_value', 0.55),
+                    'rim_strength':    fallbacks.get('rim_strength', 0.12),
+                    'light_influence': fallbacks.get('light_influence', 0.2),
+                    'albedo_flatten':  fallbacks.get('albedo_flatten', 0.15),
+                }.items():
+                    if hasattr(ov, k):
+                        setattr(ov, k, v)
+                ov['_seeded'] = True
+                ov.use_override = True
+
+            obj['da_medium'] = p25d_medium_key
+            obj['da_preset']  = p25d_preset_key
+
+        # ── Step 6: Restore scene.p25d ────────────────────────────────────────
+        p25d_scene['_lock'] = True
+        try:
+            for k, v in snap.items():
+                try:
+                    setattr(p25d_scene, k, v)
+                except Exception:
+                    pass
+        finally:
+            del p25d_scene['_lock']
+
+        p25d_scene.only_selected = saved_only_selected
+        try:
+            p25d_scene.outline_enable = True
+        except Exception:
+            pass
+        p25d_scene.medium = saved_medium
+        p25d_scene.preset = saved_preset
+
+        if self.apply_post:
+            try:
+                bpy.ops.p25d.post()
+            except Exception as e:
+                self.report({'WARNING'}, f"p25d.post warning: {e}")
+
+        shadow_changed = apply_shadow_preset(objects, self.shadow_style)
+
+        self.report({'INFO'},
+            f"Painterly wired on {done} material(s) across {len(objects)} object(s). "
+            f"{self.medium}/{self.preset} locked. Scene restored to {saved_medium}. "
+            f"Shadow: {self.shadow_style} ({shadow_changed} mat(s)). {force_opaque(objects)} OPAQUE."
+        )
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
+# BUTTON 6 — SCENE SETTINGS
+# ---------------------------------------------------------------------------
+class DA_OT_SceneSettings(Operator):
+    bl_idname = "da.scene_settings"
+    bl_label = "6 — Scene Settings"
+    bl_description = "Key_Light (Sun, energy 5.0, shadow on)."
+
+    def execute(self, context):
+        key = bpy.data.objects.get('Key_Light')
+        if not key:
+            bpy.ops.object.light_add(type='SUN', location=(0, 0, 0))
+            key = context.active_object
+            key.name = 'Key_Light'
+        key.data.energy     = 5.0
+        key.data.use_shadow = True
+        key.rotation_euler  = (math.radians(45), 0, math.radians(-30))
+        self.report({'INFO'}, "Key_Light: Sun energy=5.0, shadow=True, X=45 Z=-30")
+        return {'FINISHED'}
+
+
+# ---------------------------------------------------------------------------
+# PANEL
+# ---------------------------------------------------------------------------
+class DA_PT_NPRPanel(Panel):
+    bl_label       = "Dead Air — Pipeline"
+    bl_idname      = "DA_PT_npr_panel"
+    bl_space_type  = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category    = "Dead Air"
+
+    def draw(self, context):
+        layout = self.layout
+
+        box = layout.box()
+        box.label(text="VRoid Prep", icon='OUTLINER_OB_ARMATURE')
+        col = box.column(align=True)
+        col.scale_y = 1.2
+        col.label(text="A: Links unparented mesh to head bone", icon='INFO')
+        col.operator("da.link_head",      icon='BONE_DATA')
+        col.separator()
+        col.operator("da.pack_prep",      icon='PACKAGE')
+        col.separator()
+        col.operator("da.export_accurig", icon='EXPORT')
+        box2 = box.box()
+        box2.scale_y = 0.7
+        box2.label(text="After AccuRIG: reimport FBX via CC/iC tab")
+        box2.label(text="Textures packed — nothing lost on export")
+
+        layout.separator()
+
+        col = layout.column(align=True)
+        col.scale_y = 1.3
+        col.operator("da.scan",           icon='VIEWZOOM')
+        col.separator()
+        col.operator("da.strip",          icon='X')
+        col.separator()
+        col.operator("da.base_color",     icon='COLOR')
+        col.operator("da.enso_cel",       icon='SHADING_RENDERED')
+        col.operator("da.painterly",      icon='BRUSHES_ALL')
+        col.separator()
+        col.operator("da.scene_settings", icon='WORLD')
+
+        layout.separator()
+        layout.label(text="Run steps 1 \u2192 7 in order.", icon='INFO')
+
+
+# ---------------------------------------------------------------------------
+# REGISTER
+# ---------------------------------------------------------------------------
+classes = [
+    DA_OT_LinkHead,
+    DA_OT_PackPrep,
+    DA_OT_ExportAccuRIG,
+    DA_OT_Scan,
+    DA_OT_Strip,
+    DA_OT_BaseColor,
+    DA_OT_EnsoCel,
+    DA_OT_Painterly,
+    DA_OT_SceneSettings,
+    DA_PT_NPRPanel,
+]
+
+def register():
+    for cls in classes:
+        bpy.utils.register_class(cls)
+
+def unregister():
+    for cls in reversed(classes):
+        bpy.utils.unregister_class(cls)
+
+if __name__ == "__main__":
+    register()

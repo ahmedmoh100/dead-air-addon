@@ -1,0 +1,127 @@
+# AGENTS.md — Dead Air Pipeline Addon
+
+Read this entire file before touching any code.
+
+---
+
+## What this repo is
+
+This is the source for `animation_apply.py` — a custom Blender addon for the **Dead Air** animation project. It is a single-file addon that lives inside a custom Blender build called **Enso Engine**.
+
+Your job: edit `animation_apply.py` to fix or improve Step 5 (Apply Painterly). You produce edited code. A human copies it into the engine manually.
+
+---
+
+## The engine: Enso Engine 1.2.1
+
+This is **not standard Blender**. It is a custom fork called **Enso Engine 1.2.1**, built on Blender 5.3.0.
+
+Key differences from standard Blender:
+- Has custom shader nodes: `ShaderNodeEnsoShadeInfo`, `ShaderNodeEnsoCelBands`, `ShaderNodeEnsoScreenRim`, `ShaderNodeEnsoLightRim`, `ShaderNodeEnsoCurvature`, `ShaderNodeEnsoSmoothNormals`
+- Has a custom toon shading system built in (the Enso cel shader)
+- Extensions live under `bl_ext.user_default.*` — NOT `bl_ext.blender.*`
+- Painterly 2.5D (see below) is installed as an extension, imported as `bl_ext.user_default.painterly_25d`
+- `surface_render_method` on materials only has `DITHERED` and `BLENDED` — no `OPAQUE` enum value
+
+---
+
+## The addon: animation_apply.py
+
+Single Python file. Registered as a standard Blender addon (not an extension).
+
+**Panel location:** 3D Viewport → N panel → "Dead Air" tab
+
+**Steps in order:**
+- VRoid Prep: A (Link Head), B (Pack & Prep), C (Export for AccuRIG)
+- 1 — Scan Object
+- 2 — Strip Old Nodes
+- 3 — Set Base Color
+- 4 — Apply Ensō Cel
+- **5 — Apply Painterly** ← this is what needs fixing
+- 6 — Scene Settings
+
+**What Step 5 is supposed to do:**
+- User selects one character's mesh objects
+- Clicks Step 5, picks a Preset + Medium (Anime, Crayon, Oil, etc.) + Shadow Style
+- The selected character gets the Painterly 2.5D toon shader applied
+- Other characters in the scene must NOT be affected
+- After the operator runs, the scene-wide Painterly settings must be restored to what they were before
+- Each character gets a **private copy** of the P25D Toon node group so their style is locked independently
+
+---
+
+## The Painterly 2.5D addon
+
+**What it is:** A third-party NPR toon shader addon installed in the engine.
+
+**Import path:** `bl_ext.user_default.painterly_25d`
+
+**Key modules:**
+- `bl_ext.user_default.painterly_25d.toon` — toon shader node group builder
+- `bl_ext.user_default.painterly_25d.post` — compositor post FX
+- `bl_ext.user_default.painterly_25d.autosetup` — scene auto-setup helpers
+
+**Key facts:**
+- `scene.p25d` — scene-level property group. All medium/preset values live here. They are SCENE-WIDE.
+- `obj.p25d_obj` — per-object override property group. Has: `use_override`, `stroke_strength`, `stroke_scale`, `shadow_value`, `threshold`, `albedo_flatten`, `rim_strength`, `light_influence`, `glow_strength`, `glow_color`, `outline_enable`, `outline_scale`
+- The shared node group is called `P25D Toon` in `bpy.data.node_groups`
+- Inside the group, fallback VALUE nodes are named `P25D Fallback <prop>` — writing to their `outputs[0].default_value` locks the value for that group copy
+- Medium values (Anime, Crayon, etc.) write to `scene.p25d.*` — they are NOT per-object natively
+- Per-character styles require: (1) copy the shared group per character, (2) write fallback values into the copy, (3) point each material's group node to the private copy, (4) restore `scene.p25d` after
+
+**CRITICAL — `bpy.ops.p25d.toonify()` crashes Enso Engine 1.2.1:**
+- Calling `bpy.ops.p25d.toonify()` with `scope='SELECTED'` causes EXCEPTION_ACCESS_VIOLATION (null pointer write in C code)
+- Calling it without arguments ALSO crashes when multiple rigged meshes are present
+- Do NOT use `bpy.ops.p25d.toonify()` in Step 5 at all
+- Do NOT use `hide_viewport = True` on objects before calling any `p25d.*` operator — also crashes
+- The safe alternative: import `toon.toonify_material(mat)` directly from `bl_ext.user_default.painterly_25d.toon` and call it per material in a loop
+
+**Medium fallback values** (what to write into private group's VALUE nodes):
+```
+ANIME:      stroke_strength=0.0,  softness=0.015, shadow_value=0.55, rim_strength=0.12
+OIL:        stroke_strength=0.7,  softness=0.05,  shadow_value=0.55, rim_strength=0.12
+GOUACHE:    stroke_strength=0.45, softness=0.03,  shadow_value=0.55, rim_strength=0.12
+WATERCOLOR: stroke_strength=0.3,  softness=0.12,  shadow_value=0.6,  rim_strength=0.08
+CRAYON:     stroke_strength=0.9,  softness=0.05,  shadow_value=0.5,  rim_strength=0.1
+PENCIL:     stroke_strength=0.12, softness=0.1,   shadow_value=0.58, rim_strength=0.06
+```
+
+---
+
+## The scene
+
+Three characters are present:
+- `Armature` (right) — armored character, 4 mesh children
+- `Armature.001` (left) — hoodie character with TV head, 2 mesh children
+- `Armature.002` (center) — body suit character with TV head, 2 mesh children
+
+Materials use Enso cel shader nodes (`ShaderNodeEnsoShadeInfo`, `ShaderNodeEnsoCelBands`) already applied from Steps 1–4. Step 5 adds Painterly on top.
+
+---
+
+## Rules for editing
+
+1. **Single file only.** The entire addon is `animation_apply.py`. Do not split it.
+2. **Do not use `bpy.ops.p25d.toonify()`** — it crashes. Use `toon.toonify_material(mat)` directly.
+3. **Do not use `hide_viewport`** before any `p25d.*` operator — crashes.
+4. **Operator properties use annotation syntax without spaces before the colon.** `medium: EnumProperty(...)` NOT `medium : EnumProperty(...)` — the space causes the property to not register in Enso Engine.
+5. **Import Painterly as:** `from bl_ext.user_default.painterly_25d import toon as _p25d_toon`
+6. **`surface_render_method`** on materials: check valid values before setting — `OPAQUE` does not exist in this engine, use `DITHERED` as the fallback.
+7. **Restore `scene.p25d`** after Step 5 runs. The medium and preset are scene-wide. Other characters must keep reading the scene values they had before.
+8. **Private node group naming:** `f"P25D Toon_{obj.name}"` — one per mesh object.
+9. Do not add new steps, new buttons, or new panels unless asked.
+10. Output the full `animation_apply.py` file, not a diff or partial snippet.
+
+---
+
+## Known issue to fix
+
+**Step 5 crashes Blender** when `bpy.ops.p25d.toonify()` is called. The fix is to bypass the operator entirely and call `toon.toonify_material(mat)` per material directly. After that call returns, copy the shared P25D Toon node group to a private copy per object, write the medium's fallback values into the private copy's VALUE nodes, and point each material's group node to the private copy.
+
+The crash has been confirmed in the crash log:
+```
+bpy.ops.p25d.toonify()  # Operator
+ExceptionCode: EXCEPTION_ACCESS_VIOLATION (0xc0000005)
+```
+
+The fix must not use `bpy.ops.p25d.toonify()` at all.
