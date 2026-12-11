@@ -412,3 +412,30 @@ that is the real reason one character "refuses" to change style.
 (`_seeded = True; use_override = True`) at the end of the operator must **also** be gated on
 `selected_only`. Ungated, it re-pins every character immediately after the release and
 silently undoes the whole scene apply.
+
+---
+
+## Never gate `bpy.ops.p25d.post()` on a scope switch — v4.5
+
+`post.build_post()` creates the **compositor**: paper grain, Kuwahara, dots, wobble. Without
+it the toon shader is flat and every medium looks broadly alike — "picked Crayon, nothing
+happened".
+
+v4.2 gated it on `not selected_only`. Since `selected_only` defaults to `True`, the
+painterly pass was **skipped by default**. That was wrong on the reasoning too: a compositor
+pass does not repaint objects, it recolours the final image, so conversion scope is
+irrelevant to it.
+
+Correct:
+
+```python
+if self.apply_post:
+    bpy.ops.p25d.post()
+```
+
+No scope coupling. If the user does not want it, they untick Post FX.
+
+**Debug ladder when the look does not change:** (1) confirm `version`, (2) change Medium in
+the Painterly panel by hand — if that does not react either, `apply_medium`'s callback is not
+firing in Enso and addon code cannot fix it, (3) check the Compositing tab for an empty
+`compositor_node_group`, meaning `post()` silently no-opped.

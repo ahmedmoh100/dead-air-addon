@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 4),
+    "version": (4, 5),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -847,11 +847,11 @@ class DA_OT_Painterly(Operator):
         layout.prop(self, "shadow_style")
         layout.separator()
         layout.prop(self, "apply_post")
-        if self.apply_post and self.selected_only:
+        if self.apply_post:
             box = layout.box()
-            box.label(text="Post FX will be SKIPPED.", icon='INFO')
-            box.label(text="It is scene-wide; untick Selected Only")
-            box.label(text="to apply the full painterly pass.")
+            box.label(text="Post FX is a scene-wide compositor pass.", icon='INFO')
+            box.label(text="It produces the paper/grain/dots — this is")
+            box.label(text="what makes a medium actually read as itself.")
 
     def execute(self, context):
         scene   = context.scene
@@ -1255,21 +1255,13 @@ class DA_OT_Painterly(Operator):
                     except Exception:
                         pass
 
-        # Post FX is a compositor pass — it physically cannot be per-object.
-        # So it only runs when the user asked for a WHOLE-SCENE apply.
-        # With 'Selected Only' on, Post FX is skipped (and the user is told),
-        # because running it would silently repaint the entire scene.
         if released:
             self.report({'INFO'},
                 "Cleared stale Painterly Override on: " + ", ".join(released[:5])
                 + (" ..." if len(released) > 5 else "")
                 + " — they follow the scene look now.")
 
-        if self.apply_post and self.selected_only:
-            self.report({'INFO'},
-                "Post FX skipped: it is a scene-wide compositor pass and "
-                "'Selected Only' is on. Untick 'Selected Only' for a full-scene apply.")
-        elif self.apply_post:
+        if self.apply_post:
             try:
                 bpy.ops.p25d.post()
             except Exception as e:
