@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (3, 3),
+    "version": (3, 4),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -791,7 +791,7 @@ class DA_OT_Painterly(Operator):
                 if mat and mat.users > 1 and not is_outline_mat(mat):
                     obj.material_slots[i].material = mat.copy()
 
-        # ── Step 4: Apply medium/preset to scene, then toonify ───────────────
+        # ── Step 4: Apply medium/preset to scene ─────────────────────────────
         p25d_scene.medium        = p25d_medium_key
         p25d_scene.preset        = p25d_preset_key
         p25d_scene.only_selected = True
@@ -800,33 +800,108 @@ class DA_OT_Painterly(Operator):
         except Exception:
             pass
 
-        toonify_ok = False
+        # ── Step 4b: Toonify each material DIRECTLY ───────────────────────────
+        # bpy.ops.p25d.toonify() hard-crashes Enso Engine 1.2.1 (access violation).
+        # toonify_material() is the safe path — but it REBUILDS the node tree, so:
+        #   * read the base color BEFORE the call, keep only image name + color tuple
+        #   * never hold a node reference across the call
+        #   * re-find every node AFTER the call returns
+        #   * never remove nodes after toonify and then touch them
         try:
-            bpy.ops.p25d.toonify()
-            toonify_ok = True
+            from bl_ext.user_default.painterly_25d import toon as _p25d_toon
         except Exception as e:
-            self.report({'ERROR'}, f"Painterly toonify error: {e}")
-
-        if not toonify_ok:
+            self.report({'ERROR'}, f"Painterly 2.5D not found: {e}")
             p25d_scene.medium        = saved_medium
             p25d_scene.preset        = saved_preset
             p25d_scene.only_selected = saved_only_selected
             return {'CANCELLED'}
 
+        done = 0
+        failed = []
+        for obj in objects:
+            for slot in obj.material_slots:
+                mat = slot.material
+                if not mat or not mat.node_tree or is_outline_mat(mat):
+                    continue
+
+                # Already toonified? Skip — Step 5 below re-locks the medium
+                # into a fresh private copy, so re-runs still update the style.
+                existing = next(
+                    (n for n in mat.node_tree.nodes if n.type == 'GROUP'
+                     and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
+                if existing:
+                    done += 1
+                    continue
+
+                # Read base color BEFORE toonify_material rebuilds the tree.
+                color_type, color_val = get_base_color(mat)
+                base_image_name = None
+                base_color = (0.8, 0.8, 0.8)
+                if color_type == 'TEXTURE':
+                    try:
+                        if color_val and color_val.image:
+                            base_image_name = color_val.image.name
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        base_color = tuple(color_val[:3])
+                    except Exception:
+                        pass
+
+                try:
+                    _p25d_toon.toonify_material(mat)
+                except Exception as e:
+                    failed.append(f"{mat.name}: {e}")
+                    continue
+
+                # Re-find nodes in the REBUILT tree — no pre-toonify references.
+                nodes = mat.node_tree.nodes
+                links = mat.node_tree.links
+                p25d_node = next(
+                    (n for n in nodes if n.type == 'GROUP'
+                     and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
+                output = next((n for n in nodes if n.type == 'OUTPUT_MATERIAL'), None)
+                if not p25d_node or not output:
+                    failed.append(f"{mat.name}: P25D Toon node missing after toonify")
+                    continue
+
+                # Re-wire base color from stored data (fresh lookup by image name).
+                base_input = p25d_node.inputs.get('Base Color')
+                if base_input is not None:
+                    if base_image_name:
+                        tex_node = next(
+                            (n for n in nodes if n.type == 'TEX_IMAGE'
+                             and n.image and n.image.name == base_image_name), None)
+                        if tex_node:
+                            links.new(tex_node.outputs['Color'], base_input)
+                        # else: leave toonify_material's own wiring untouched
+                    else:
+                        for lnk in list(base_input.links):
+                            links.remove(lnk)
+                        base_input.default_value = (*base_color, 1.0)
+
+                links.new(p25d_node.outputs[0], output.inputs['Surface'])
+                done += 1
+
+        if failed:
+            self.report({'WARNING'}, "Painterly skipped: " + "; ".join(failed[:3]))
+
         # ── Step 5: Private node group per character ──────────────────────────
         shared_ng = bpy.data.node_groups.get('P25D Toon')
         fallbacks = MEDIUM_FALLBACKS.get(p25d_medium_key, MEDIUM_FALLBACKS['ANIME'])
-        done = 0
 
         for obj in objects:
             private_ng_name = f"P25D Toon_{obj.name}"
-            old = bpy.data.node_groups.get(private_ng_name)
-            if old:
-                bpy.data.node_groups.remove(old)
 
+            # Reuse the existing private group when present — removing and
+            # re-copying would leave materials pointing at a freed group and
+            # break re-runs. Just rewrite the fallback values in place.
             if shared_ng:
-                private_ng = shared_ng.copy()
-                private_ng.name = private_ng_name
+                private_ng = bpy.data.node_groups.get(private_ng_name)
+                if private_ng is None:
+                    private_ng = shared_ng.copy()
+                    private_ng.name = private_ng_name
                 for prop_key, val in fallbacks.items():
                     n = private_ng.nodes.get(f"P25D Fallback {prop_key}")
                     if n:
@@ -842,32 +917,19 @@ class DA_OT_Painterly(Operator):
                 if not mat or not mat.node_tree or is_outline_mat(mat):
                     continue
                 nodes = mat.node_tree.nodes
-                links = mat.node_tree.links
 
                 p25d_node = next(
                     (n for n in nodes if n.type == 'GROUP'
                      and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
-                output = next((n for n in nodes if n.type == 'OUTPUT_MATERIAL'), None)
-
-                if not p25d_node or not output:
-                    self.report({'WARNING'}, f"{mat.name}: P25D Toon node missing — skipping.")
+                if not p25d_node:
                     continue
 
                 if private_ng:
                     p25d_node.node_tree = private_ng
-
-                color_type, color_val = get_base_color(mat)
-                if color_type == 'TEXTURE':
-                    links.new(color_val.outputs['Color'], p25d_node.inputs['Base Color'])
-                else:
-                    base_input = p25d_node.inputs.get('Base Color')
-                    if base_input:
-                        for lnk in list(base_input.links):
-                            links.remove(lnk)
-                        base_input.default_value = (*color_val, 1.0)
-
-                links.new(p25d_node.outputs[0], output.inputs['Surface'])
-                done += 1
+                # NOTE: Base Color + Surface links live on the node and survive
+                # the node_tree swap — do NOT re-read them here. After toonify
+                # the Principled may be gone, so get_base_color() would return
+                # a flat gray and wipe the texture wiring.
 
             if hasattr(obj, 'p25d_obj'):
                 ov = obj.p25d_obj
@@ -913,6 +975,10 @@ class DA_OT_Painterly(Operator):
                 self.report({'WARNING'}, f"p25d.post warning: {e}")
 
         shadow_changed = apply_shadow_preset(objects, self.shadow_style)
+
+        if done == 0:
+            self.report({'ERROR'}, "Painterly toonify failed on all selected materials — scene restored, nothing changed.")
+            return {'CANCELLED'}
 
         self.report({'INFO'},
             f"Painterly wired on {done} material(s) across {len(objects)} object(s). "

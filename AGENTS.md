@@ -108,20 +108,26 @@ Materials use Enso cel shader nodes (`ShaderNodeEnsoShadeInfo`, `ShaderNodeEnsoC
 5. **Import Painterly as:** `from bl_ext.user_default.painterly_25d import toon as _p25d_toon`
 6. **`surface_render_method`** on materials: check valid values before setting — `OPAQUE` does not exist in this engine, use `DITHERED` as the fallback.
 7. **Restore `scene.p25d`** after Step 5 runs. The medium and preset are scene-wide. Other characters must keep reading the scene values they had before.
-8. **Private node group naming:** `f"P25D Toon_{obj.name}"` — one per mesh object.
+8. **Private node group naming:** `f"P25D Toon_{obj.name}"` — one per mesh object. **Reuse it if it already exists** (rewrite its `P25D Fallback <prop>` values in place). Never `node_groups.remove()` a private group that materials still point at — that leaves dangling pointers and can crash.
 9. Do not add new steps, new buttons, or new panels unless asked.
 10. Output the full `animation_apply.py` file, not a diff or partial snippet.
 
 ---
 
-## Known issue to fix
+## Known issue — FIXED in v3.4
 
-**Step 5 crashes Blender** when `bpy.ops.p25d.toonify()` is called. The fix is to bypass the operator entirely and call `toon.toonify_material(mat)` per material directly. After that call returns, copy the shared P25D Toon node group to a private copy per object, write the medium's fallback values into the private copy's VALUE nodes, and point each material's group node to the private copy.
+**Step 5 used to crash Blender** when `bpy.ops.p25d.toonify()` was called. The fix (now in the code) bypasses the operator entirely and calls `toon.toonify_material(mat)` per material directly. After that call returns, the shared P25D Toon node group is copied to a private copy per object, the medium's fallback values are written into the private copy's VALUE nodes, and each material's group node is pointed at the private copy.
 
-The crash has been confirmed in the crash log:
+The crash was confirmed in the crash log:
 ```
 bpy.ops.p25d.toonify()  # Operator
 ExceptionCode: EXCEPTION_ACCESS_VIOLATION (0xc0000005)
 ```
+
+**Second crash lesson (do not repeat):** `toonify_material()` REBUILDS the material's node tree. A previous attempt crashed at `links.new(p25d_node.outputs[0], output.inputs['Surface'])` because it held a TEX_IMAGE node reference from `get_base_color()` across the call, then removed "duplicate" nodes — the freed node reference caused the access violation. Rules:
+- Read the base color BEFORE calling `toonify_material()`. Store only the image name (string) and/or color tuple — never a node.
+- Re-find every node AFTER the call returns, from the rebuilt tree.
+- Never remove nodes after toonify and then touch them.
+- Do NOT re-read the base color after toonify (the Principled may be gone; `get_base_color()` would return flat gray and wipe the texture wiring). Base Color + Surface links live on the group node and survive the `node_tree` swap to the private copy.
 
 The fix must not use `bpy.ops.p25d.toonify()` at all.
