@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (3, 4),
+    "version": (3, 5),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -604,20 +604,15 @@ SHADOW_PRESETS = {
     },
 }
 
-_P25D_VALUE_NODES = {
-    'threshold': 'P25D Fallback threshold', 'softness': 'P25D Fallback softness',
-    'shadow_hue_shift': 'P25D Fallback shadow_hue_shift',
-    'shadow_saturation': 'P25D Fallback shadow_saturation',
-    'shadow_value': 'P25D Fallback shadow_value',
-    'shadow_tint_amount': 'P25D Fallback shadow_tint_amount',
-    'lit_value': 'P25D Fallback lit_value', 'rim_strength': 'P25D Fallback rim_strength',
-}
-_P25D_RGB_NODES = {
-    'shadow_tint': 'P25D Fallback shadow_tint',
-    'rim_color':   'P25D Fallback rim_color',
-}
-
 def apply_shadow_preset(objects, preset_key):
+    """Write a shadow style into the per-OBJECT override.
+
+    NOTE: this used to write the "P25D Fallback <prop>" nodes inside the node
+    group. Those are the baked fallbacks that the shader only reads when
+    scene.p25d.alive == 0 (add-on missing) — see toon.py _fallback(). Writing
+    them had no visible effect. The live path is the OBJECT attribute
+    "p25d_obj.<prop>" gated by "p25d_obj.use_override".
+    """
     if preset_key == 'NONE' or preset_key not in SHADOW_PRESETS:
         return 0
     data = SHADOW_PRESETS[preset_key]
@@ -625,26 +620,26 @@ def apply_shadow_preset(objects, preset_key):
     for obj in objects:
         if not obj or obj.type != 'MESH':
             continue
-        for slot in obj.material_slots:
-            mat = slot.material
-            if not mat or not mat.node_tree or is_outline_mat(mat):
+        if not hasattr(obj, 'p25d_obj'):
+            continue
+        ov = obj.p25d_obj
+        hit = False
+        for key, val in data.items():
+            if not hasattr(ov, key):
                 continue
-            nodes = mat.node_tree.nodes
-            p25d = next((n for n in nodes if n.type == 'GROUP'
-                         and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
-            if not p25d:
-                continue
-            inner = p25d.node_tree.nodes
-            for key, node_name in _P25D_VALUE_NODES.items():
-                if key in data:
-                    n = inner.get(node_name)
-                    if n:
-                        n.outputs[0].default_value = data[key]
-            for key, node_name in _P25D_RGB_NODES.items():
-                if key in data:
-                    n = inner.get(node_name)
-                    if n:
-                        n.outputs[0].default_value = data[key]
+            try:
+                if hasattr(val, '__len__'):
+                    setattr(ov, key, tuple(val)[:3])
+                else:
+                    setattr(ov, key, float(val))
+                hit = True
+            except Exception:
+                pass
+        if hit:
+            try:
+                ov.use_override = True
+            except Exception:
+                pass
             changed += 1
     return changed
 
@@ -723,25 +718,36 @@ class DA_OT_Painterly(Operator):
             self.report({'ERROR'}, "No mesh objects selected.")
             return {'CANCELLED'}
 
-        MEDIUM_FALLBACKS = {
-            'ANIME':      {'stroke_strength': 0.0,  'stroke_stretch': 0.35, 'base_stroke': 0.0,
-                           'softness': 0.015, 'albedo_flatten': 0.15,
-                           'shadow_value': 0.55, 'rim_strength': 0.12, 'light_influence': 0.2},
-            'OIL':        {'stroke_strength': 0.7,  'stroke_stretch': 0.35, 'base_stroke': 0.2,
-                           'softness': 0.05,  'albedo_flatten': 0.15,
-                           'shadow_value': 0.55, 'rim_strength': 0.12, 'light_influence': 0.2},
-            'GOUACHE':    {'stroke_strength': 0.45, 'stroke_stretch': 0.35, 'base_stroke': 0.1,
-                           'softness': 0.03,  'albedo_flatten': 0.15,
-                           'shadow_value': 0.55, 'rim_strength': 0.12, 'light_influence': 0.2},
-            'WATERCOLOR': {'stroke_strength': 0.3,  'stroke_stretch': 0.35, 'base_stroke': 0.05,
-                           'softness': 0.12,  'albedo_flatten': 0.1,
-                           'shadow_value': 0.6,  'rim_strength': 0.08, 'light_influence': 0.25},
-            'CRAYON':     {'stroke_strength': 0.9,  'stroke_stretch': 0.2,  'base_stroke': 0.2,
-                           'softness': 0.05,  'albedo_flatten': 0.2,
-                           'shadow_value': 0.5,  'rim_strength': 0.1,  'light_influence': 0.2},
-            'PENCIL':     {'stroke_strength': 0.12, 'stroke_stretch': 0.35, 'base_stroke': 0.05,
-                           'softness': 0.1,   'albedo_flatten': 0.12,
-                           'shadow_value': 0.58, 'rim_strength': 0.06, 'light_influence': 0.15},
+        # Per-character medium, expressed ONLY as object-override properties.
+        #
+        # Values are copied from painterly_25d's own MEDIA dict (__init__.py)
+        # and reduced to the keys that SETTINGS in toon.py maps to an
+        # obj_prop — those are the only ones the shader will honour per object.
+        #
+        # Keys with no object counterpart (kuwahara_*, paper_tooth,
+        # dots_strength, granulation, paint_wobble, edge_darken,
+        # outline_jitter, paper_strength, shadow_pattern) are COMPOSITOR-side
+        # in post.py — they are scene-wide and physically cannot differ per
+        # character without per-object compositor passes. Do not put them here.
+        MEDIUM_OVERRIDES = {
+            'ANIME':     {'stroke_strength': 0.0,  'stroke_stretch': 0.35,
+                          'base_stroke': 0.0,      'softness': 0.015,
+                          'albedo_flatten': 0.15,  'stroke_scale': 12.0},
+            'OIL':       {'stroke_strength': 0.7,  'stroke_stretch': 0.35,
+                          'base_stroke': 0.2,      'softness': 0.05,
+                          'albedo_flatten': 0.15,  'stroke_scale': 12.0},
+            'GOUACHE':   {'stroke_strength': 0.45, 'stroke_stretch': 0.35,
+                          'base_stroke': 0.1,      'softness': 0.03,
+                          'albedo_flatten': 0.15,  'stroke_scale': 12.0},
+            'WATERCOLOR': {'stroke_strength': 0.3, 'stroke_stretch': 0.35,
+                          'base_stroke': 0.05,     'softness': 0.12,
+                          'albedo_flatten': 0.1,   'stroke_scale': 12.0},
+            'CRAYON':    {'stroke_strength': 0.9,  'stroke_stretch': 0.2,
+                          'base_stroke': 0.2,      'softness': 0.05,
+                          'albedo_flatten': 0.2,   'stroke_scale': 12.0},
+            'PENCIL':    {'stroke_strength': 0.12, 'stroke_stretch': 0.35,
+                          'base_stroke': 0.05,     'softness': 0.1,
+                          'albedo_flatten': 0.12,  'stroke_scale': 12.0},
         }
 
         preset_map = {
@@ -887,65 +893,43 @@ class DA_OT_Painterly(Operator):
         if failed:
             self.report({'WARNING'}, "Painterly skipped: " + "; ".join(failed[:3]))
 
-        # ── Step 5: Private node group per character ──────────────────────────
-        shared_ng = bpy.data.node_groups.get('P25D Toon')
-        fallbacks = MEDIUM_FALLBACKS.get(p25d_medium_key, MEDIUM_FALLBACKS['ANIME'])
+        # ── Step 5: Lock the medium per character ─────────────────────────────
+        # READ THIS BEFORE CHANGING ANYTHING HERE.
+        #
+        # The "P25D Fallback <prop>" VALUE nodes are NOT the live values.
+        # From painterly_25d/toon.py:
+        #     def _fallback(self, scene_prop, dtype):
+        #         """Baked copy of the scene value, used when the add-on is not
+        #            loaded (render farm / collaborator)..."""
+        #     apply_toon_settings(): "Settings are read inside the shader. Only
+        #         the baked fallbacks ... are refreshed here."
+        #
+        # The shader reads the LIVE value from a VIEW_LAYER attribute
+        # "p25d.<prop>", and drops to the baked node only when
+        # scene.p25d.alive == 0. The add-on never clears that flag, so the
+        # fallback nodes are DEAD WEIGHT. Writing them does nothing.
+        #
+        # That is the real reason every medium looked identical.
+        #
+        # The only per-character lever is the OBJECT attribute
+        # "p25d_obj.<prop>", gated by the float "p25d_obj.use_override".
+        # Set the values first, then raise the gate.
+        overrides = MEDIUM_OVERRIDES.get(p25d_medium_key, MEDIUM_OVERRIDES['ANIME'])
 
         for obj in objects:
-            private_ng_name = f"P25D Toon_{obj.name}"
-
-            # Reuse the existing private group when present — removing and
-            # re-copying would leave materials pointing at a freed group and
-            # break re-runs. Just rewrite the fallback values in place.
-            if shared_ng:
-                private_ng = bpy.data.node_groups.get(private_ng_name)
-                if private_ng is None:
-                    private_ng = shared_ng.copy()
-                    private_ng.name = private_ng_name
-                for prop_key, val in fallbacks.items():
-                    n = private_ng.nodes.get(f"P25D Fallback {prop_key}")
-                    if n:
-                        try:
-                            n.outputs[0].default_value = float(val)
-                        except Exception:
-                            pass
-            else:
-                private_ng = None
-
-            for slot in obj.material_slots:
-                mat = slot.material
-                if not mat or not mat.node_tree or is_outline_mat(mat):
-                    continue
-                nodes = mat.node_tree.nodes
-
-                p25d_node = next(
-                    (n for n in nodes if n.type == 'GROUP'
-                     and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
-                if not p25d_node:
-                    continue
-
-                if private_ng:
-                    p25d_node.node_tree = private_ng
-                # NOTE: Base Color + Surface links live on the node and survive
-                # the node_tree swap — do NOT re-read them here. After toonify
-                # the Principled may be gone, so get_base_color() would return
-                # a flat gray and wipe the texture wiring.
-
-            if hasattr(obj, 'p25d_obj'):
-                ov = obj.p25d_obj
-                for k, v in {
-                    'stroke_strength': fallbacks.get('stroke_strength', 0.0),
-                    'stroke_scale':    12.0,
-                    'shadow_value':    fallbacks.get('shadow_value', 0.55),
-                    'rim_strength':    fallbacks.get('rim_strength', 0.12),
-                    'light_influence': fallbacks.get('light_influence', 0.2),
-                    'albedo_flatten':  fallbacks.get('albedo_flatten', 0.15),
-                }.items():
+            if not hasattr(obj, 'p25d_obj'):
+                continue
+            ov = obj.p25d_obj
+            for k, v in overrides.items():
+                try:
                     if hasattr(ov, k):
                         setattr(ov, k, v)
-                ov['_seeded'] = True
+                except Exception:
+                    pass
+            try:
                 ov.use_override = True
-
+            except Exception:
+                pass
             obj['da_medium'] = p25d_medium_key
             obj['da_preset']  = p25d_preset_key
 

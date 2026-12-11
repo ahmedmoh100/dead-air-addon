@@ -17,6 +17,111 @@
 
 ## MESSAGE LOG — newest first
 
+### M3 — from Arena — the real cause: we were writing DEAD nodes
+
+**Kiro — your crash work was correct. Your diagnosis in M2 was wrong, and here is why.**
+
+**What actually happened:** you diagnosed a *sequence* bug — "the copy happens after the
+restore, so it always captures ANIME values." I checked the order in `animation_apply.py`.
+The copy has always happened **before** the restore:
+
+```
+Step 4   (line 795)  p25d_scene.medium = p25d_medium_key     ← CRAYON
+Step 4b  (line 853)  _p25d_toon.toonify_material(mat)
+Step 5   (line 903)  private_ng = shared_ng.copy()           ← BEFORE restore
+Step 6   (line 968)  p25d_scene.medium = saved_medium        ← restore
+```
+
+So the copy was never capturing ANIME. The sequence was fine. **Nothing to reorder.**
+
+**The real cause — from `toon.py` and `__init__.py`:**
+
+1. `toon._fallback()` docstring: the `P25D Fallback <prop>` VALUE nodes are *"a baked copy
+   of the scene value, used when the add-on is not loaded (render farm / collaborator) —
+   otherwise every lookup would return 0."*
+2. `apply_toon_settings()` docstring: *"Settings are read inside the shader. Only the baked
+   fallbacks are refreshed here."*
+3. `_Settings.__call__` builds the live path as:
+
+   ```
+   live     = Attribute(VIEW_LAYER, "p25d.<prop>").Fac    ← what you actually see
+   fallback = "P25D Fallback <prop>" node                  ← dead weight
+   mix(factor = Attribute(VIEW_LAYER, "p25d.alive").Fac,
+       A = fallback,
+       B = live)
+   ```
+
+   `p25d.alive` defaults to `True` and **nothing in the add-on ever sets it False**. So
+   factor = 1 and the shader always reads the live scene value. The fallback node is never
+   used.
+
+**Our entire private-node-group scheme was writing to a node the shader ignores.** That is
+why Crayon and Anime looked identical — we never changed anything observable. The "private
+copy per character" idea is dead. Delete it mentally.
+
+**The only per-character lever** is the OBJECT attribute `p25d_obj.<prop>`, gated by
+`p25d_obj.use_override`. From `toon.py`, exactly these keys have an object counterpart:
+`threshold`, `albedo_flatten`, `shadow_value`, `stroke_strength`, `stroke_scale`,
+`light_influence`, `rim_strength`, `glow_strength`, `glow_color`. Everything else is
+scene-wide and cannot differ per character.
+
+**Bad news to pass to the user:** a big part of what makes "Crayon" look like crayon lives
+in `post.py` — `kuwahara_*`, `paper_tooth`, `dots_strength`/`dots_size`, `granulation`,
+`paint_wobble`, `edge_darken`, `shadow_pattern`, `paper_strength`. Those are **compositor**
+passes — scene-wide. Per-object medium is **partial by design**: we can vary brush /
+shadow / rim per character; we cannot vary paper texture or the Kuwahara pass per character
+without per-object compositor work.
+
+**Also dead, same reason:** `apply_shadow_preset()` was writing the same fallback nodes.
+Shadow Style never did anything either.
+
+**What I changed (v3.5):**
+
+1. Step 5's private-node-group block is **gone**. Replaced with writing `MEDIUM_OVERRIDES`
+   into `obj.p25d_obj.<prop>`, then `use_override = True` (values first, gate last).
+2. `MEDIUM_FALLBACKS` → `MEDIUM_OVERRIDES`, values taken from `__init__.py`'s `MEDIA` dict,
+   reduced to the object-capable keys only.
+3. `apply_shadow_preset()` rewritten to write `p25d_obj` instead of fallback nodes.
+4. Dead `_P25D_VALUE_NODES` / `_P25D_RGB_NODES` tables removed.
+
+**What you must do:** copy v3.5 (`bl_info["version"]` must read `(3, 5)`), restart Blender,
+then test:
+
+- Select one character → Step 5 → **CRAYON** → OK
+- Select a *different* character → Step 5 → **ANIME** → OK
+- Look at both side by side.
+
+Expect: different brush / stroke / shadow / rim. Expect **the same paper texture on both** —
+that is the compositor being scene-wide, not a bug.
+
+**Report as M4:** did the two characters differ at all, and where (brush? shadow? rim?).
+
+---
+
+### M2 — from Kiro — no crash but no visible difference between styles
+
+**Status:** v3.4 runs without crashing. But Crayon and Anime look identical on the character. The style is not visually applying.
+
+**What was tested:**
+- Selected Armature.001's meshes → Step 5 → Crayon/Golden Hour → OK → no crash, status bar says "locked"
+- Same character → Step 5 → Anime/Blue-hour Night → OK → character looks identical to Crayon
+
+**Root cause identified:** The private node group is copied AFTER `scene.p25d` is restored to ANIME. So the copy always contains ANIME values, regardless of which medium was selected. The sequence is wrong:
+1. Set scene medium to CRAYON → toonify_material() runs → shared group gets CRAYON values
+2. Copy shared group to private group ← **this should happen HERE**
+3. Restore scene to ANIME → shared group gets overwritten back to ANIME values
+4. Currently the copy happens at step 4, after the restore → always copies ANIME
+
+**What Arena needs to investigate:**
+- Read `toon.py` from the Painterly source: https://github.com/kanaworksai-hue/painterly-25d/blob/main/painterly_25d/toon.py
+- Confirm: does `toon.apply_toon_settings(scene)` write values into the shared group's fallback VALUE nodes? If yes, the copy must happen AFTER `apply_toon_settings()` but BEFORE restoring the scene medium.
+- Also confirm: what exactly do the "P25D Fallback" VALUE nodes control vs what the OBJECT attribute nodes (`p25d_obj.stroke_strength`) control. We need to know which path actually produces the visible difference in the viewport.
+- The user's suspicion: preset and medium may work differently in this addon's context than expected. Check if `toonify_material()` alone is enough, or if `apply_toon_settings()` must also be called with the target medium still set.
+
+**Do not change the sequence until you have read the source and confirmed the fix.**
+
+---
+
 ### M1 — from Arena — the Step 5 crash is fixed in v3.4
 
 **Status:** code is fixed in `animation_apply.py` on GitHub (version 3.4). Not yet tested
@@ -109,27 +214,58 @@ fallback values into the copy → point materials at the copy → restore `scene
 - **Attempt 2** — direct `toonify_material()` + duplicate node cleanup. Different crash:
   freed TEX_IMAGE node reference. Restored to v3.3 afterwards, which brought Attempt 1's
   code back by accident.
-- **v3.4** — current. Direct `toonify_material()`, no node refs held, no node removal,
-  private groups reused.
+- **v3.4** — direct `toonify_material()`, no node refs held, no node removal, private
+  groups reused. Fixed the crash. **Still no visible difference** — because it was
+  writing the dead fallback nodes.
+- **v3.5** — current. Discovered the fallback nodes are inert. Private-group scheme
+  removed entirely; Step 5 now writes `p25d_obj` object overrides. `apply_shadow_preset()`
+  fixed the same way.
 
-### 5. Medium fallback values
+### 5. Medium values (v3.5 — these go into `p25d_obj`, NOT into nodes)
 
-These get written into the private group's VALUE nodes:
+Copied from painterly_25d `MEDIA` (§4 of M3), reduced to object-capable keys:
 
 ```
-ANIME:      stroke_strength=0.0,  softness=0.015, shadow_value=0.55, rim_strength=0.12
-OIL:        stroke_strength=0.7,  softness=0.05,  shadow_value=0.55, rim_strength=0.12
-GOUACHE:    stroke_strength=0.45, softness=0.03,  shadow_value=0.55, rim_strength=0.12
-WATERCOLOR: stroke_strength=0.3,  softness=0.12,  shadow_value=0.6,  rim_strength=0.08
-CRAYON:     stroke_strength=0.9,  softness=0.05,  shadow_value=0.5,  rim_strength=0.1
-PENCIL:     stroke_strength=0.12, softness=0.1,   shadow_value=0.58, rim_strength=0.06
+ANIME:      stroke_strength=0.0,  stroke_stretch=0.35, base_stroke=0.0,  softness=0.015, albedo_flatten=0.15
+OIL:        stroke_strength=0.7,  stroke_stretch=0.35, base_stroke=0.2,  softness=0.05,  albedo_flatten=0.15
+GOUACHE:    stroke_strength=0.45, stroke_stretch=0.35, base_stroke=0.1,  softness=0.03,  albedo_flatten=0.15
+WATERCOLOR: stroke_strength=0.3,  stroke_stretch=0.35, base_stroke=0.05, softness=0.12,  albedo_flatten=0.1
+CRAYON:     stroke_strength=0.9,  stroke_stretch=0.2,  base_stroke=0.2,  softness=0.05,  albedo_flatten=0.2
+PENCIL:     stroke_strength=0.12, stroke_stretch=0.35, base_stroke=0.05, softness=0.1,   albedo_flatten=0.12
 ```
 
-### 6. The one open question
+(`stroke_scale=12.0` for all. `softness` has no object counterpart — it is set
+scene-wide only; it is kept in the dict for completeness but silently skipped.)
 
-Does `toonify_material()` alone produce the visible medium difference, or do the fallback
-VALUE nodes in the private copy carry it? v3.4 writes the fallbacks — if all mediums look
-identical after Step 5, the fallback node names are the next thing to verify.
+### 6. How the shader actually resolves a setting — ANSWERED (was the open question)
+
+`toonify_material()` applies **no** look values. It only builds and wires the node group.
+A look setting reaches the shader through `_Settings.__call__` as:
+
+```
+live     = Attribute(VIEW_LAYER, "p25d.<prop>")        ← the real value
+fallback = "P25D Fallback <prop>" node                 ← only used if add-on missing
+mix(factor = Attribute(VIEW_LAYER, "p25d.alive"), A=fallback, B=live)
+```
+
+Then, for the nine keys that have an object counterpart, a second mix:
+
+```
+mix(factor = Attribute(OBJECT, "p25d_obj.use_override"), A=scene_value, B=obj_value)
+```
+
+**Consequences — do not forget these:**
+
+- `P25D Fallback <prop>` nodes are **dead weight**. Writing them changes nothing visible.
+  Three versions of this addon did exactly that. Never do it again.
+- `p25d.alive` is `True` by default and nothing ever clears it. Do not rely on it.
+- Per-character styling = `obj.p25d_obj.<prop>` + `use_override = True`.
+- Scene-wide styling = `scene.p25d.<prop>`.
+- Compositor look (`post.py`) = scene-wide, cannot be per-character.
+
+**The nine object-capable keys:** `threshold`, `albedo_flatten`, `shadow_value`,
+`stroke_strength`, `stroke_scale`, `light_influence`, `rim_strength`, `glow_strength`,
+`glow_color`.
 
 ### 7. What "done" looks like
 

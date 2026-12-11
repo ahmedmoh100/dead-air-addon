@@ -112,13 +112,20 @@ Materials use Enso cel shader nodes (`ShaderNodeEnsoShadeInfo`, `ShaderNodeEnsoC
 5. **Import Painterly as:** `from bl_ext.user_default.painterly_25d import toon as _p25d_toon`
 6. **`surface_render_method`** on materials: check valid values before setting — `OPAQUE` does not exist in this engine, use `DITHERED` as the fallback.
 7. **Restore `scene.p25d`** after Step 5 runs. The medium and preset are scene-wide. Other characters must keep reading the scene values they had before.
-8. **Private node group naming:** `f"P25D Toon_{obj.name}"` — one per mesh object. **Reuse it if it already exists** (rewrite its `P25D Fallback <prop>` values in place). Never `node_groups.remove()` a private group that materials still point at — that leaves dangling pointers and can crash.
+8. **Per-character styling goes in `obj.p25d_obj`, never in node groups.** The private
+   "one copied node group per character" idea is **dead** — see CONTEXT.md M3. The
+   `P25D Fallback <prop>` nodes inside the group are baked fallbacks that the shader only
+   reads when `scene.p25d.alive == 0`, which never happens. Writing them changes nothing.
+   Set the `p25d_obj.<prop>` values **first**, then `use_override = True`. Only nine keys
+   are object-capable: `threshold`, `albedo_flatten`, `shadow_value`, `stroke_strength`,
+   `stroke_scale`, `light_influence`, `rim_strength`, `glow_strength`, `glow_color`.
+   Do not create, copy, or remove node groups for per-character styling.
 9. Do not add new steps, new buttons, or new panels unless asked.
 10. Output the full `animation_apply.py` file, not a diff or partial snippet.
 
 ---
 
-## Known issue — FIXED in v3.4
+## Known issues — both FIXED (crash in v3.4, inert styling in v3.5)
 
 **Step 5 used to crash Blender** when `bpy.ops.p25d.toonify()` was called. The fix (now in the code) bypasses the operator entirely and calls `toon.toonify_material(mat)` per material directly. After that call returns, the shared P25D Toon node group is copied to a private copy per object, the medium's fallback values are written into the private copy's VALUE nodes, and each material's group node is pointed at the private copy.
 
@@ -135,3 +142,33 @@ ExceptionCode: EXCEPTION_ACCESS_VIOLATION (0xc0000005)
 - Do NOT re-read the base color after toonify (the Principled may be gone; `get_base_color()` would return flat gray and wipe the texture wiring). Base Color + Surface links live on the group node and survive the `node_tree` swap to the private copy.
 
 The fix must not use `bpy.ops.p25d.toonify()` at all.
+
+---
+
+## The inert-styling bug — FIXED in v3.5 (read before touching look settings)
+
+Three versions of this addon wrote `P25D Fallback <prop>` VALUE nodes inside the toon node
+group and then swapped the material's group node to a per-object copy. **None of that had
+any visible effect**, and this is why:
+
+```python
+# toon.py — _Settings.__call__
+live     = Attribute(VIEW_LAYER, "p25d.<prop>")   # the value you actually see
+fallback = "P25D Fallback <prop>" node            # baked copy, used only if add-on missing
+mix(factor = Attribute(VIEW_LAYER, "p25d.alive"), A=fallback, B=live)
+```
+
+`p25d.alive` is `True` by default and nothing in the add-on ever sets it to `False`, so the
+mix always resolves to `live`. The fallback nodes are dead weight. `apply_toon_settings()`
+says so in its own docstring: *"Settings are read inside the shader. Only the baked
+fallbacks are refreshed here."*
+
+**Rules that follow from this:**
+
+- To change the look **scene-wide**: write `scene.p25d.<prop>`.
+- To change the look **per character**: write `obj.p25d_obj.<prop>` and set
+  `use_override = True`. Values first, gate last.
+- Never write `P25D Fallback *` nodes. Never build per-object node-group copies.
+- Compositor look (`post.py`: `kuwahara_*`, `paper_tooth`, `dots_strength`, `granulation`,
+  `paint_wobble`, `edge_darken`, `paper_strength`, `shadow_pattern`) is **scene-wide**.
+  It cannot be per-character. Do not try.
