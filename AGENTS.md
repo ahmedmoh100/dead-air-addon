@@ -512,3 +512,29 @@ Never condition the look write on the conversion scope.
 material and is unaffected. An object **already toonified** reads the scene medium and
 follows it — that is inherent to a scene-wide medium, not a bug. If a character must keep a
 different look, it needs its own `p25d_obj` pin, and only the 9 scalar keys can be pinned.
+
+---
+
+## VERIFIED WORKING — v4.7 (M18). Stop changing scope.
+
+Measured in Blender via MCP:
+
+```
+scene.p25d.medium = CRAYON, preset = GOLDEN, stroke_strength = 0.9
+compositor: 112 nodes, active
+selected character  -> toonified = True
+right character     -> toonified = False on all 4 meshes  (genuinely untouched)
+centre character    -> toonified = True from an EARLIER run (follows the scene)
+```
+
+Scope works. The look is scene-wide. Both statements are simultaneously true and correct.
+
+**Do not open another version for "per-character style".** It has been gated four ways
+already and each one broke something:
+- v4.3 gated the medium on scope → Medium picker inert
+- v4.4 removed the gate
+- v4.6 re-gated it while fixing scope → toonified with no look
+- v4.7 removed it again → verified working
+
+If per-character mediums are ever genuinely required, that is a Painterly feature request,
+not something this addon can do from Python.

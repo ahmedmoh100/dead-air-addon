@@ -3,7 +3,7 @@
 Custom Blender addon for the Dead Air animation project.
 
 **Engine:** Enso Engine 1.2.1 (Blender 5.3.0 fork)  
-**File:** `animation_apply.py` (v3.5)  
+**File:** `animation_apply.py` (v4.7)  
 **Panel:** 3D Viewport → N panel → Dead Air tab
 
 ## What it does
@@ -26,19 +26,22 @@ A single-file pipeline addon with 6 steps:
 | `CONTEXT.md` | The full story of Step 5: what was tried, what crashed, and why. Read if you need the *why*. |
 | `README.md` | This overview. |
 
-## Status
+## Status — v4.7
 
-Step 5 is fixed twice over.
+**Step 5 scope is verified working** (M18, measured via Blender).
 
-**v3.4** removed the crashing `bpy.ops.p25d.toonify()` operator; materials are toonified
-directly with `toon.toonify_material(mat)`, re-finding nodes after the tree rebuild.
+What the addon can and cannot do, plainly:
 
-**v3.5** fixed the styling itself. The previous versions wrote `P25D Fallback <prop>` nodes
-inside copied node groups — those are baked fallbacks the shader ignores unless the add-on
-is missing. Step 5 now writes per-character values into `obj.p25d_obj` and sets
-`use_override`. `apply_shadow_preset()` was fixed the same way.
+| | |
+|---|---|
+| One scene-wide look (Crayon / Oil / Anime / …) | ✅ works |
+| Apply the look to **only the characters you select** | ✅ works — scope controls which materials are *toonified* |
+| Objects never converted stay untouched | ✅ works |
+| **Different look per character at the same time** | ❌ impossible — `p25d_obj` has 9 scalars, a medium is 12–18 settings |
+| Objects already converted also follow the new look | ⚠️ inherent — they already have the shader |
 
-Note: compositor-side medium traits (paper texture, Kuwahara, dots) are scene-wide and
-cannot differ per character.
+The medium is always written to `scene.p25d`. Scope only decides which materials get
+converted. This mirrors Painterly's own `P25D_OT_all` exactly — do not gate the look write on
+the scope switch (v4.3 and v4.6 both did, both broke it).
 
-See `AGENTS.md` for the editing rules and `CONTEXT.md` for the history.
+See `AGENTS.md` for editing rules and `CONTEXT.md` for the full history (M1–M18).
