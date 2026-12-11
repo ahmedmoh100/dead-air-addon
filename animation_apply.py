@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (3, 6),
+    "version": (3, 7),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -343,6 +343,57 @@ def guess_shadow_color(mat_name, has_texture, base_color):
 def get_selected_meshes(context):
     return [obj for obj in context.selected_objects if obj.type == 'MESH']
 
+
+def make_materials_single_user(objects):
+    """Give every mesh its OWN copy of every shared material.
+
+    WHY THIS EXISTS — this was the cause of "Painterly repaints every character".
+
+    Imported VRoid/FBX characters share material datablocks. If character B is a
+    duplicate of character A, they literally point at the same `M_Shirt`, so
+    `users == 2`. Any node edit made through one object's slot changes BOTH —
+    because there is only one node tree.
+
+    Steps 2, 3 and 4 used to edit `slot.material` directly with no copy. So:
+      * Stripping / DA_CelMix / ShadeInfo+EnsoCelBands landed on the SHARED mat
+      * both characters got an identical shader
+      * Painterly had nothing per-object left to differentiate
+      * and selecting one character could never isolate the other
+
+    Only Step 5 ever called mat.copy(), which is why the damage was already done
+    by the time it ran. Every step now calls this FIRST.
+
+    Returns (converted, skipped_outline).
+    """
+    converted = 0
+    skipped = 0
+    for obj in objects:
+        if not obj or obj.type != 'MESH':
+            continue
+        for i, slot in enumerate(obj.material_slots):
+            mat = slot.material
+            if not mat:
+                continue
+            if is_outline_mat(mat):
+                skipped += 1
+                continue
+            # Already ours? users can still be >1 if we copied for THIS object
+            # previously, so guard on a per-object marker instead of users alone.
+            key = f"da_su_{i}"
+            if obj.get(key) == mat.name:
+                continue
+            try:
+                if mat.users > 1:
+                    new_mat = mat.copy()
+                    new_mat.name = f"{mat.name}_{obj.name}"
+                    slot.material = new_mat
+                    converted += 1
+                    mat = new_mat
+                obj[key] = mat.name
+            except Exception:
+                pass
+    return converted, skipped
+
 def guess_surface_type(nodes):
     for n in nodes:
         if n.type == 'TEX_IMAGE' and n.image and n.image.has_data:
@@ -420,8 +471,22 @@ class DA_OT_Scan(Operator):
                 lines.append(f"    Surface: {surface}  |  {col_desc}")
                 lines.append(f"    Shadow: ({round(shadow[0],2)}, {round(shadow[1],2)}, {round(shadow[2],2)})")
                 lines.append(f"    Existing: {', '.join(status) if status else 'clean'}")
+                if mat.users > 1:
+                    others = [o.name for o in bpy.data.objects
+                              if o.type == 'MESH' and o is not obj
+                              and any(s.material is mat for s in o.material_slots)]
+                    lines.append(
+                        f"    SHARED by {mat.users} user(s)"
+                        + (f" — also on: {', '.join(others[:3])}" if others else ""))
+                    lines.append("    >>> Step 2/3/4 will unshare this automatically.")
             for l in lines:
                 self.report({'INFO'}, l)
+        shared_total = sum(1 for obj in objects for s in obj.material_slots
+                           if s.material and s.material.users > 1 and not is_outline_mat(s.material))
+        if shared_total:
+            self.report({'WARNING'},
+                f"{shared_total} shared material slot(s) found. Steps 2-4 will copy them "
+                f"per object so each character can be styled separately.")
         self.report({'INFO'}, f"Scan complete — {len(objects)} object(s) ready.")
         return {'FINISHED'}
 
@@ -439,6 +504,11 @@ class DA_OT_Strip(Operator):
         if not objects:
             self.report({'ERROR'}, "No mesh objects selected.")
             return {'CANCELLED'}
+
+        # CRITICAL: unshare materials BEFORE editing any node tree, or the edit
+        # propagates to every character using the same material.
+        su_made, su_skip = make_materials_single_user(objects)
+
         enso_types = {
             'ShaderNodeEnsoShadeInfo', 'ShaderNodeEnsoCelBands',
             'ShaderNodeEnsoScreenRim', 'ShaderNodeEnsoLightRim',
@@ -474,7 +544,7 @@ class DA_OT_Strip(Operator):
         context.scene.render.engine = 'BLENDER_EEVEE'
         context.scene.view_settings.view_transform = 'Standard'
         n_op = force_opaque(objects)
-        self.report({'INFO'}, f"Stripped {total_removed} nodes. {n_op} material(s) forced OPAQUE.")
+        self.report({'INFO'}, f"Stripped {total_removed} nodes. Unshared {su_made} material(s). {n_op} material(s) forced OPAQUE.")
         return {'FINISHED'}
 
 
@@ -491,6 +561,9 @@ class DA_OT_BaseColor(Operator):
         if not objects:
             self.report({'ERROR'}, "No mesh objects selected.")
             return {'CANCELLED'}
+
+        su_made, _ = make_materials_single_user(objects)
+
         done = 0
         for obj in objects:
             for slot in obj.material_slots:
@@ -516,7 +589,7 @@ class DA_OT_BaseColor(Operator):
                 else:
                     mix.inputs[7].default_value = (*color_val, 1.0)
                 done += 1
-        self.report({'INFO'}, f"Base color set on {done} material(s).")
+        self.report({'INFO'}, f"Base color set on {done} material(s). Unshared {su_made}.")
         return {'FINISHED'}
 
 
@@ -533,6 +606,9 @@ class DA_OT_EnsoCel(Operator):
         if not objects:
             self.report({'ERROR'}, "No mesh objects selected.")
             return {'CANCELLED'}
+
+        su_made, _ = make_materials_single_user(objects)
+
         done = 0
         for obj in objects:
             for slot in obj.material_slots:
@@ -557,7 +633,7 @@ class DA_OT_EnsoCel(Operator):
                 links.new(shade.outputs['Shade'], cel.inputs['Value'])
                 links.new(cel.outputs['Shade'], mix.inputs['Factor'])
                 done += 1
-        self.report({'INFO'}, f"Ens\u014d CelBands wired on {done} material(s). {force_opaque(objects)} OPAQUE.")
+        self.report({'INFO'}, f"Ens\u014d CelBands wired on {done} material(s). Unshared {su_made}. {force_opaque(objects)} OPAQUE.")
         return {'FINISHED'}
 
 
@@ -805,11 +881,7 @@ class DA_OT_Painterly(Operator):
             bpy.context.view_layer.objects.active = objects[0]
 
         # ── Step 3: Make materials single-user ───────────────────────────────
-        for obj in objects:
-            for i, slot in enumerate(obj.material_slots):
-                mat = slot.material
-                if mat and mat.users > 1 and not is_outline_mat(mat):
-                    obj.material_slots[i].material = mat.copy()
+        make_materials_single_user(objects)
 
         # ── Step 4: Scene setup for toonify ──────────────────────────────────
         # NOTE: medium/preset are NOT written here any more. They are applied

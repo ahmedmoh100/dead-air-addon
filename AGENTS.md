@@ -209,3 +209,24 @@ Correct: `preset = 'DEFAULT'` first (once), then `medium = KEY`, then read the v
 `dots_*`, `granulation`, `paint_wobble` are the crayon/watercolour texture. They are
 compositor-scene-wide, and `_apply_all()` never writes post settings, so enabling Post FX
 does not reset user tweaks. `Apply Post FX` defaults to `True` for that reason.
+
+---
+
+## Shared materials — v3.7 (this was the real per-character bug)
+
+Imported VRoid/FBX characters **share material datablocks**. A duplicated character points
+at the *same* `M_Shirt` — `mat.users == 2`, one node tree. Any node edit through one
+object's slot changes both characters.
+
+Old code copied materials only in Step 5. Steps 2, 3 and 4 edited `slot.material` directly,
+so `DA_CelMix`, `DA_ShadeInfo` and `DA_CelBands` landed on the shared tree and both
+characters ended up identical. Painterly then had nothing left to differentiate.
+
+**Rule: call `make_materials_single_user(objects)` at the TOP of any operator that writes to
+a material's node tree.** Steps 2, 3, 4 and 5 all do. It copies every slot with
+`mat.users > 1`, renames to `f"{mat.name}_{obj.name}"`, and stamps
+`obj["da_su_<slot>"] = mat.name` so it will not copy twice.
+
+Do not "optimise" this away to save memory — sharing is exactly what breaks per-character
+styling. If you need to prove sharing, Step 1 (Scan) reports it as
+`SHARED by N user(s) — also on: <objects>`.
