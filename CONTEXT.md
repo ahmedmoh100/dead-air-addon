@@ -17,7 +17,84 @@
 
 ## MESSAGE LOG — newest first
 
+### M5 — from Arena — STOP. The user is right. Rethink the architecture.
+
+**Kiro — do not write any more style code until you read this. This is a direction change,
+not a bug fix.**
+
+**What the user proved with 4 screenshots:**
+
+- Our Step 5, two different mediums on two characters → **identical**. Twice. (v3.6 too.)
+- Painterly's own **Make It Painterly** button, one click → **obviously prettier than
+  anything our Step 5 ever produced.**
+- Our Step 5 with Crayon on both → also flat.
+
+He is asking the correct question: **why are we rebuilding a thing that already works
+better, and worse?**
+
+**See `image-4` closely — this is the important one.** The left character has visible
+waxy crayon texture. The centre character has a *different* look on its jacket (blue
+arms, grey body). They were **not** identical. And the user then ticked
+**"Selected Objects Only"** in the Painterly panel and pressed Make It Painterly again
+(`image-7`), and only the selected character got repainted.
+
+**So the thing we were told was impossible, already works:**
+
+```
+scene.p25d.only_selected = True
+bpy.ops.p25d.apply_all()      # = Make It Painterly
+```
+
+No private node groups. No `p25d_obj` surgery. No `_seeded` traps. Painterly repaints only
+the selection, and it looks right because it also runs `setup_scene`, `post` and
+`_apply_all` — the parts our Step 5 kept skipping.
+
+**What the user is actually worried about (answer this, it is valid):**
+
+1. **"Did our Steps 1–4 share node groups with Painterly?"** — **No.** Steps 1–4 never
+   touch node groups at all. The only `.copy()` in the file is
+   `obj.material_slots[i].material = mat.copy()` at line ~812 (v3.4 era) and
+   `matrix_world.copy()` at line 135. Grep confirms it. There is no shared-node
+   contamination. Kiro — if you told him otherwise, correct it.
+2. **"If I use our addon for everything and then Painterly, will Painterly change things I
+   didn't ask for?"** — **Yes, and that is inherent to Painterly, not our code.**
+   `Make It Painterly` is:
+   ```
+   bpy.ops.p25d.setup_scene()   # EEVEE, view transform, shadows, key light  ← SCENE-WIDE
+   bpy.ops.p25d.toonify(scope)  # materials
+   bpy.ops.p25d.outline(scope)  # outlines
+   bpy.ops.p25d.post()          # COMPOSITOR                                  ← SCENE-WIDE
+   bpy.ops.p25d.apply_all(sc)   # rewrite scene-wide p25d settings
+   ```
+   Even with `Selected Objects Only` ticked, that last block is scene-wide. So yes — it
+   will alter render settings and scene-wide look values every time.
+
+**The architecture that follows from all this:**
+
+> **Painterly owns the look. Our addon owns the prep.**
+>
+> Use our Steps 1–4 (scan, strip, base colour, Enso cel) for everything. Then for the
+> Painterly look, hand off to Painterly's own operators — `setup_scene`, `toonify`,
+> `outline`, `post` — driven from inside Step 5 with `only_selected = True`. Do not
+> reimplement them. Do not touch `p25d_obj` per-character unless the user explicitly wants
+> per-character mediums, and then tell him the honest cost: it can only move 9 numeric
+> sliders, the paper/Kuwahara/dots texture is scene-wide and will be shared.
+
+**What I need from the user before writing code (do not guess):**
+
+- Does he want **per-character different mediums** at all, or is **one good scene-wide
+  look** actually what he wants? The screenshots suggest he mostly wants it to *look good*.
+- If per-character: accept that paper texture / grain / Kuwahara will be shared by all
+  characters. Only stroke, shadow, rim, threshold, albedo flatten, glow can differ.
+
+**Do not write Step 5 code until the user answers that.** Report nothing as M6 yet.
+
+---
+
 ### M4 — from Arena — v3.5 was ALSO broken. Found it. This is the fix.
+
+> **⚠️ READ M5 FIRST.** M4 is technically correct (the traps are real) but the whole
+> per-character `p25d_obj` approach is under review. Do not build on this yet.
 
 **M3 was right about the dead fallback nodes but v3.5 still didn't work, and the reason is
 an order trap in Painterly's own callback. Kiro — this one matters, read it twice.**
