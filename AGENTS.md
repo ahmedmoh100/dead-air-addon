@@ -278,3 +278,31 @@ is one character.
 **Report honestly:** `apply_shadow_preset` returns
 `(n_objects_changed, applied_keys, skipped_scene_keys)`. Use all three. Never print a preset
 name as a success when most of it was skipped.
+
+---
+
+## The hard limit — per-character medium is ~1 setting (measured, v4.0)
+
+Do not overclaim this. Measured against Painterly's own `MEDIA` dict, every medium differs
+from `_OIL` in 12–18 settings, but only **one** of those has an object counterpart:
+
+```
+ANIME / CRAYON / WATERCOLOR / PENCIL / GOUACHE  ->  stroke_strength  (only)
+```
+
+`paper_tooth`, `dots_strength`, `dots_size`, `granulation`, `paint_wobble`, `edge_darken`,
+`kuwahara_mix`, `kuwahara_size`, `kuwahara_clean`, `shadow_pattern`, `paper_strength`,
+`color_jitter`, `color_drift`, `ink_from_object`, `outline_jitter`, `softness`,
+`base_stroke`, `dab_variation`, `paint_grain`, `stroke_stretch` — **all scene-wide or
+compositor-only.**
+
+Consequences:
+
+- Crayon vs Anime per character = a brush-strength difference, not two mediums. Say that
+  plainly; do not call it "full per-character styles".
+- Putting a non-object key in `MEDIUM_OVERRIDES` or `SHADOW_PRESETS` is worse than useless:
+  it makes the code look like it does more than it does. Only `MEDIUM_OBJECT_KEYS` belong
+  there. `MEDIUM_OVERRIDES` was cleaned of `base_stroke`, `softness`, `stroke_stretch`
+  in v4.0 for exactly this reason.
+- To genuinely differentiate characters, the scene medium has to change per shot/render.
+  That is a scheduling problem, not something the addon can fix.

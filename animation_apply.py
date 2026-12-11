@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (3, 9),
+    "version": (4, 0),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -853,25 +853,28 @@ class DA_OT_Painterly(Operator):
         # outline_jitter, paper_strength, shadow_pattern) are COMPOSITOR-side
         # in post.py — they are scene-wide and physically cannot differ per
         # character without per-object compositor passes. Do not put them here.
+        # HARD LIMIT, measured against painterly_25d's own MEDIA diff:
+        #   ANIME differs from OIL in 14 settings -> only 1 is object-capable
+        #   CRAYON differs in 15                       -> only 1
+        #   WATERCOLOR differs in 17                   -> only 1
+        #   PENCIL differs in 18                       -> only 1
+        #   GOUACHE differs in 12                      -> only 1
+        # That one is stroke_strength. Everything that actually makes Crayon look
+        # like crayon (paper_tooth, dots_strength/dots_size, granulation,
+        # paint_wobble, edge_darken, kuwahara_*, shadow_pattern) is compositor-side
+        # and SCENE-WIDE. It physically cannot differ per character.
+        #
+        # So do not expect Crayon and Watercolour to be dramatically different
+        # characters. They differ by brush strength, albedo flatten and scale.
+        # For a genuinely different look per character, vary the SCENE medium
+        # and accept that it is shared, or animate it per shot.
         MEDIUM_OVERRIDES = {
-            'ANIME':     {'stroke_strength': 0.0,  'stroke_stretch': 0.35,
-                          'base_stroke': 0.0,      'softness': 0.015,
-                          'albedo_flatten': 0.15,  'stroke_scale': 12.0},
-            'OIL':       {'stroke_strength': 0.7,  'stroke_stretch': 0.35,
-                          'base_stroke': 0.2,      'softness': 0.05,
-                          'albedo_flatten': 0.15,  'stroke_scale': 12.0},
-            'GOUACHE':   {'stroke_strength': 0.45, 'stroke_stretch': 0.35,
-                          'base_stroke': 0.1,      'softness': 0.03,
-                          'albedo_flatten': 0.15,  'stroke_scale': 12.0},
-            'WATERCOLOR': {'stroke_strength': 0.3, 'stroke_stretch': 0.35,
-                          'base_stroke': 0.05,     'softness': 0.12,
-                          'albedo_flatten': 0.1,   'stroke_scale': 12.0},
-            'CRAYON':    {'stroke_strength': 0.9,  'stroke_stretch': 0.2,
-                          'base_stroke': 0.2,      'softness': 0.05,
-                          'albedo_flatten': 0.2,   'stroke_scale': 12.0},
-            'PENCIL':    {'stroke_strength': 0.12, 'stroke_stretch': 0.35,
-                          'base_stroke': 0.05,     'softness': 0.1,
-                          'albedo_flatten': 0.12,  'stroke_scale': 12.0},
+            'ANIME':     {'stroke_strength': 0.0,  'albedo_flatten': 0.15, 'stroke_scale': 12.0},
+            'OIL':       {'stroke_strength': 0.7,  'albedo_flatten': 0.15, 'stroke_scale': 12.0},
+            'GOUACHE':   {'stroke_strength': 0.45, 'albedo_flatten': 0.15, 'stroke_scale': 12.0},
+            'WATERCOLOR': {'stroke_strength': 0.3, 'albedo_flatten': 0.1,  'stroke_scale': 12.0},
+            'CRAYON':    {'stroke_strength': 0.9,  'albedo_flatten': 0.2,  'stroke_scale': 12.0},
+            'PENCIL':    {'stroke_strength': 0.12, 'albedo_flatten': 0.12, 'stroke_scale': 12.0},
         }
 
         preset_map = {
