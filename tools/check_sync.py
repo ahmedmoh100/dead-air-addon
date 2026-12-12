@@ -64,7 +64,7 @@ def main():
         return 1
 
     print(f"IN SYNC at version {lv}. Safe to work.")
-    print("Next: python3 tools/verify_step5.py   (must print 23/23 PASS)")
+    print("Next: python3 tools/verify_step5.py   (must print 29/29 PASS)")
     return 0
 
 
