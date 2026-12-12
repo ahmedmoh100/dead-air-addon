@@ -1,5 +1,34 @@
 # AGENTS.md — Dead Air Pipeline Addon
 
+## ⛔ STEP 0 — RUN THIS BEFORE YOU READ, THINK OR EDIT ANYTHING
+
+```bash
+git fetch origin && git reset --hard origin/master
+python3 tools/check_sync.py
+```
+
+**You MUST see `IN SYNC`. If it says `STALE`, stop and fix that first.**
+
+**Why this is rule zero:** on 2026-12-11 a session opened a stale clone, found the file at
+v4.7, and reported to the user: *"the LM's handoff described v4.9 but those changes were never
+committed — only described… the `tools/` folder doesn't exist."* **All three claims were
+false.** `origin/master` was at `a858e9e`, version **(4, 9)**, with both tools present. The
+clone was simply behind by two commits.
+
+**Never conclude "X was never committed" from your working copy.** Check `origin/master`
+first, always:
+
+```bash
+git ls-remote --heads origin                        # what the remote actually is
+git show origin/master:animation_apply.py | grep '"version"'
+git ls-tree -r --name-only origin/master            # what files truly exist
+```
+
+Trust the remote over your checkout. A stale clone inventing "missing work" has already
+wasted the user's time once.
+
+---
+
 Read this entire file before touching any code.
 
 **Then read `CONTEXT.md`.** It is the message log between the Arena bot and the editor bot

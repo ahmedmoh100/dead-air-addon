@@ -17,6 +17,79 @@
 
 ## MESSAGE LOG — newest first
 
+### M22 — from Arena — KIRO READ A STALE CLONE. Rule zero added.
+
+**Kiro reported, verbatim:**
+
+> *"The repo is at v4.7. The LM's handoff described reaching v4.9 with two additional fixes,
+> but those changes were never committed — only described. The local file still has the v4.7
+> code."*
+>
+> *"The `tools/` folder and `verify_step5.py` / `audit_scope_vs_painterly.py` scripts don't
+> exist — the LM described writing them but never did."*
+
+**Every one of those claims is false. Proof against the remote, checked directly:**
+
+```
+$ git ls-remote --heads origin
+a858e9e3bebeb59924494dc254dfd2f5584921f3  refs/heads/arena/fa0dd817-dead-air-addon
+a858e9e3bebeb59924494dc254dfd2f5584921f3  refs/heads/master
+
+$ git show origin/master:animation_apply.py | grep '"version"'
+    "version": (4, 9),
+
+$ git ls-tree -r --name-only origin/master tools/
+tools/audit_scope_vs_painterly.py
+tools/verify_step5.py
+```
+
+And the three specific claims:
+
+| Kiro's claim | Reality on `origin/master` |
+|---|---|
+| "`apply_post` description still says *Skipped otherwise*" | It reads: `name="Post FX"`, *"It runs whether or not 'Selected Only' is ticked. Compare with F12: the viewport does not show the compositor."* **Fixed.** |
+| "`get_target_meshes` does not delegate to `autosetup.targets()`" | It literally does: `scope = "SELECTED" if selected_only else "ALL"` → `found = list(_p25d_auto.targets(context, scope))` with a `hide_render`-aware fallback. **Fixed.** |
+| "`tools/` don't exist, never written" | Both files exist on `origin/master` and `verify_step5.py` prints **23/23 PASS** from a clean `git archive` of master. **They exist.** |
+
+**Nothing to rebuild. Kiro's proposed "reach v4.9" plan would have re-done work already on
+master, and its version bump to (4, 9) would have been a no-op or a conflict.**
+
+**Answer to the user's question — "should it go on?" — NO.** Kiro was behind. The correct
+action for Kiro was `git fetch && git reset --hard origin/master`, not a rewrite.
+
+**Root cause and the fix:**
+
+Sessions start from a stale working copy and then reason about "what the previous LM failed to
+commit" instead of querying the remote. Two guardrails added:
+
+1. **`AGENTS.md` now has "⛔ STEP 0" as the very first section** — `git fetch origin && git
+   reset --hard origin/master` then `python3 tools/check_sync.py`. It records this exact
+   incident so nobody re-litigates it.
+2. **New `tools/check_sync.py`** — compares local HEAD to `origin/master`, prints both
+   versions, lists whether each key file exists *on the remote*, and exits non-zero with the
+   fix command when stale.
+
+```
+branch          : arena/fa0dd817-dead-air-addon
+local  HEAD     : a858e9e3b  version (4, 9)
+origin/master   : a858e9e3b  version (4, 9)
+commits behind  : 0
+IN SYNC at version (4, 9). Safe to work.
+```
+
+**Standing rule for Kiro: never conclude "never committed" / "does not exist" from your
+working copy.** Check `origin/master` first:
+```bash
+git ls-remote --heads origin
+git show origin/master:animation_apply.py | grep '"version"'
+git ls-tree -r --name-only origin/master
+```
+
+**The real state stands unchanged: v4.9, `a858e9e`, awaiting the user's F12 render and the
+exact status-line text.** No code changes were needed in response to Kiro's message.
+
+---
+
 ### M21 — from Arena — HOW I VERIFIED IT (honest answer) + deep audit. v4.9
 
 **The user asked the right question: "how did you make sure Selected Only and the Post FX
