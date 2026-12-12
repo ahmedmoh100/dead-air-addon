@@ -666,3 +666,41 @@ differed from Painterly in four ways, measured by `tools/audit_scope_vs_painterl
 - **ignored the `p25d_skip` tag** ← the measured divergence
 
 Never re-implement scope. Delegate.
+
+---
+
+## Check the version in the status line before diagnosing (M23)
+
+The report string is version-stamped by its wording. The user reported two rounds of bugs that
+were actually produced by an **older build than the code in this repo**:
+
+| Report text ends with | That is |
+|---|---|
+| `...Objects never toonified stay untouched.` | **v4.7 and earlier** |
+| `...Post FX: ON (N nodes). Check the look with F12...` | v4.8+ |
+
+**Read the status line first.** If it does not match the version you think is installed,
+nothing else in the screenshot can be trusted — reinstall, then ask again.
+
+## Shadow Style must NEVER write p25d_obj (v5.0)
+
+This was the cause of `stroke_strength` being OIL's 0.7 while the medium was Crayon 0.9.
+
+`stroke_strength` is **not a key of GG_HARD** (nine keys: threshold, softness,
+shadow_hue_shift, shadow_saturation, shadow_value, shadow_tint_amount, shadow_tint,
+lit_value, rim_strength, rim_color), so it was never written on purpose. It arrived via the
+reseeding callback:
+
+```python
+def _upd_use_override(self, context):
+    if self.use_override and not self.get("_seeded"):
+        for k in (... "stroke_strength" ...):
+            setattr(self, k, getattr(context.scene.p25d, k))   # stamps the scene
+```
+
+Picking **any** Shadow Style therefore stamped the scene's scalars onto the object and then
+pinned it, so the object ignored the medium from then on.
+
+**Rule:** `use_override = True` must appear nowhere in this addon outside a docstring.
+Shadow Style is **scene-wide** via `apply_shadow_style_scene()`. `release_pins()` clears any
+pin that exists. `verify_step5.py` enforces all of this — 29 assertions.

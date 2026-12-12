@@ -65,6 +65,21 @@ chk("no use_override = True in the main path",
     "use_override = True" not in code)
 chk("shadow gated on != 'NONE'", "if self.shadow_style != 'NONE':" in code)
 
+# --- v5.0: Shadow Style must never pin an object ------------------------
+chk("shadow applied scene-wide via apply_shadow_style_scene",
+    "apply_shadow_style_scene" in code)
+chk("dead/harmful apply_shadow_preset is gone",
+    "apply_shadow_preset" not in src)
+chk("pins are released (release_pins)", "release_pins(" in code)
+chk("report names objects still pinned outside scope", "pinned_outside" in code)
+chk("report states the stroke_strength actually in use",
+    "stroke_strength" in code)
+
+# The pin write itself must be absent as CODE, not just from execute().
+_stripped = re.sub(r'("""|\'\'\')(?:.|\n)*?\1', '', src)
+chk("no use_override = True anywhere outside a docstring",
+    "use_override = True" not in _stripped)
+
 # --- dead code stays dead ----------------------------------------------
 chk("dead scene_objects gone", "scene_objects" not in code)
 chk("dead live dict gone", "live = {}" not in code)

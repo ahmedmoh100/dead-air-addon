@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (4, 9),
+    "version": (5, 0),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -723,77 +723,78 @@ MEDIUM_OBJECT_KEYS = (
 )
 
 
-def apply_shadow_preset(objects, preset_key, allow_scene_wide=False):
-    """Apply a Shadow Style — honestly, splitting per-character from scene-wide.
+def apply_shadow_style_scene(style_key):
+    """Apply a Shadow Style to the SCENE. Returns (applied, missing).
 
-    A Shadow Style is NOT one thing. Each preset in SHADOW_PRESETS contains two
-    kinds of key, and only 9 keys in all of Painterly can be per-object
-    (see MEDIUM_OBJECT_KEYS / toon.SETTINGS):
+    WHY THIS REPLACED THE PER-OBJECT PIN PATH (v5.0):
 
-        per-object  : threshold, shadow_value, rim_strength, ...
-        scene-only  : shadow_tint, shadow_tint_amount, shadow_hue_shift,
-                      shadow_saturation, lit_value, rim_color, softness
+    Shadow Style used to be written into `obj.p25d_obj` and pinned with
+    `use_override = True`. That was actively harmful, for two reasons:
 
-    The old version looped over every key and did `if not hasattr(ov, key):
-    continue`, so 7 of GG_HARD's 10 keys were silently dropped while the report
-    still said "GG_HARD (2 mat(s))" as if it had worked. That is why Shadow
-    Style looked like it did nothing.
+    1. `use_override = True` fires `_upd_use_override`, which RESEEDS eight
+       scalars from the scene while `_seeded` is unset:
 
-    Writing the scene-only keys would work, but they are GLOBAL: they would leak
-    onto every character, including ones with their own override, which defeats
-    the whole point. So they are reported, not applied, unless the caller
-    explicitly opts in with allow_scene_wide=True.
+           for k in ("threshold", "shadow_value", "stroke_strength", ...):
+               setattr(self, k, getattr(s, k))
 
-    Returns (n_objects_changed, applied_keys, skipped_scene_keys).
+       So merely picking a Shadow Style stamped the CURRENT scene values onto
+       the object -- including `stroke_strength`. If the scene was still on the
+       old medium at that moment, the object froze with the old medium's stroke
+       strength (Crayon wants 0.9; it kept OIL's 0.7). That is the exact bug
+       reported from the field: "stroke_strength=0.699... not Crayon's 0.9".
+
+       Note `stroke_strength` is not even a key of GG_HARD/SOFT_ANIME/etc, so it
+       was never intentionally written -- it arrived via the reseed.
+
+    2. The pin then LOCKS that object: it stops following `scene.p25d.medium`
+       forever, which is why characters "refused to change" in earlier rounds.
+
+    Separately, 7 of GG_HARD's 10 keys are scene-only, so the per-object version
+    was never a real per-character style anyway -- it silently dropped most of
+    the preset while the report claimed success.
+
+    Consequence, stated plainly: Shadow Style is SCENE-WIDE, exactly like the
+    medium. That is the honest model. Nothing gets pinned, so nothing goes stale.
     """
-    if preset_key == 'NONE' or preset_key not in SHADOW_PRESETS:
-        return 0, [], []
+    if style_key == 'NONE' or style_key not in SHADOW_PRESETS:
+        return 0, []
+    s25d = getattr(bpy.context.scene, 'p25d', None)
+    if not s25d:
+        return 0, []
+    applied, missing = 0, []
+    for key, val in SHADOW_PRESETS[style_key].items():
+        if not hasattr(s25d, key):
+            missing.append(key)
+            continue
+        try:
+            setattr(s25d, key,
+                    tuple(val)[:3] if hasattr(val, '__len__') else float(val))
+            applied += 1
+        except Exception:
+            missing.append(key)
+    return applied, missing
 
-    data = SHADOW_PRESETS[preset_key]
-    obj_part = {k: v for k, v in data.items() if k in MEDIUM_OBJECT_KEYS}
-    scene_part = {k: v for k, v in data.items() if k not in MEDIUM_OBJECT_KEYS}
 
-    changed = 0
+def release_pins(objects):
+    """Clear p25d_obj.use_override so the object follows the scene again.
+
+    A pinned object ignores `scene.p25d.medium` and is frozen to whatever scalars
+    the reseed copied into it -- usually a previous medium's stroke_strength.
+    Returns the names released.
+    """
+    freed = []
     for obj in objects:
         if not obj or obj.type != 'MESH':
             continue
-        if not hasattr(obj, 'p25d_obj'):
+        ov = getattr(obj, 'p25d_obj', None)
+        if ov is None or not getattr(ov, 'use_override', False):
             continue
-        ov = obj.p25d_obj
-        hit = False
-        for key, val in obj_part.items():
-            if not hasattr(ov, key):
-                continue
-            try:
-                if hasattr(val, '__len__'):
-                    setattr(ov, key, tuple(val)[:3])
-                else:
-                    setattr(ov, key, float(val))
-                hit = True
-            except Exception:
-                pass
-        if hit:
-            try:
-                # _seeded MUST come first: otherwise _upd_use_override reseeds
-                # the object from the scene and wipes the values just written.
-                ov['_seeded'] = True
-                ov.use_override = True
-            except Exception:
-                pass
-            changed += 1
-
-    if allow_scene_wide and scene_part:
-        s25d = getattr(bpy.context.scene, 'p25d', None)
-        if s25d:
-            for key, val in scene_part.items():
-                if not hasattr(s25d, key):
-                    continue
-                try:
-                    setattr(s25d, key, tuple(val)[:3] if hasattr(val, '__len__') else float(val))
-                except Exception:
-                    pass
-
-    return changed, sorted(obj_part), sorted(scene_part)
+        try:
+            ov.use_override = False
+            freed.append(obj.name)
+        except Exception:
+            pass
+    return freed
 
 
 class DA_OT_Painterly(Operator):
@@ -1260,18 +1261,28 @@ class DA_OT_Painterly(Operator):
         if p25d_preset_key is None:
             pass  # left untouched, as chosen
 
-        # Shadow Style is the ONLY thing that legitimately writes p25d_obj, and
-        # only when the user actually picks one. Pinning a character is what made
-        # looks "stick" and ignore later changes, so 'NONE' must write nothing.
-        shadow_changed, sh_obj, sh_scene = (0, [], [])
+        # ── Shadow Style: SCENE-WIDE, and it must not pin anything ───────────
+        # See apply_shadow_style_scene() for the full post-mortem. Short version:
+        # pinning via use_override=True reseeds 8 scalars from the scene,
+        # including stroke_strength, so choosing a shadow style overwrote the
+        # medium's stroke strength and then froze the object.
+        shadow_applied, shadow_missing = (0, [])
         if self.shadow_style != 'NONE':
-            shadow_changed, sh_obj, sh_scene = apply_shadow_preset(
-                objects, self.shadow_style, allow_scene_wide=False)
-            if sh_scene:
-                self.report({'WARNING'},
-                    f"{self.shadow_style}: {len(sh_obj)} of "
-                    f"{len(sh_obj) + len(sh_scene)} settings are per-object. "
-                    f"Scene-only, not applied: {', '.join(sh_scene)}.")
+            shadow_applied, shadow_missing = apply_shadow_style_scene(
+                self.shadow_style)
+
+        # Nothing may stay pinned: a pinned object ignores the medium we just set.
+        # In-scope objects are always released. When the user asked for a
+        # whole-scene apply, release everywhere.
+        freed = release_pins(
+            get_target_meshes(context, False) if not self.selected_only else objects)
+
+        # Objects OUTSIDE scope that are still pinned will look stuck. Say so
+        # rather than letting it read as "the addon ignored me".
+        pinned_outside = [o.name for o in get_target_meshes(context, False)
+                          if o not in objects
+                          and getattr(getattr(o, 'p25d_obj', None),
+                                      'use_override', False)]
 
         # ── Post FX: run it, then CHECK it actually landed ───────────────────
         # This used to be a bare try/except. If p25d.post() silently did nothing,
@@ -1311,14 +1322,30 @@ class DA_OT_Painterly(Operator):
                            for s_ in o.material_slots if s_.material
                            and s_.material.node_tree
                            for n in s_.material.node_tree.nodes)]
-        self.report({'INFO'},
-            f"Toonified {done} material(s) on {len(objects)} object(s): {scope_names}. "
-            f"Look -> scene.p25d.{p25d_scene.medium}/{p25d_scene.preset} "
-            f"(the look is scene-wide, so any other already-painterly object picks it up too"
-            + (f": {', '.join(already[:4])}" if already else "")
-            + f"). Post FX: {post_state}. "
-            + "Check the look with F12 — the viewport does not show the compositor."
-        )
+        # ── The report has to answer his questions, not congratulate itself ───
+        parts = [
+            f"Toonified {done} material(s) on {len(objects)} object(s): {scope_names}.",
+            f"Look = scene.p25d.{p25d_scene.medium}/{p25d_scene.preset} "
+            f"(stroke_strength {getattr(p25d_scene, 'stroke_strength', '?')}).",
+        ]
+        if self.shadow_style != 'NONE':
+            parts.append(
+                f"Shadow {self.shadow_style}: {shadow_applied} scene setting(s) set"
+                + (f", {len(shadow_missing)} not on this build" if shadow_missing else "")
+                + " (scene-wide, nothing pinned).")
+        if freed:
+            parts.append(f"Released {len(freed)} stale pin(s).")
+        if pinned_outside:
+            parts.append(
+                f"STILL PINNED and will ignore this look: "
+                f"{', '.join(pinned_outside[:4])}.")
+        if already:
+            parts.append(
+                f"Already painterly, so they follow the new look too: "
+                f"{', '.join(already[:4])}.")
+        parts.append(f"Post FX: {post_state}.")
+        parts.append("Judge it with F12 — the viewport does not show the compositor.")
+        self.report({'INFO'}, " ".join(parts))
         return {'FINISHED'}
 
 
