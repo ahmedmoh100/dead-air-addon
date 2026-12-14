@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (5, 0),
+    "version": (5, 1),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -1371,8 +1371,151 @@ class DA_OT_SceneSettings(Operator):
 
 
 # ---------------------------------------------------------------------------
-# PANEL
+# DIAGNOSTIC REPORT — written from INSIDE Blender
 # ---------------------------------------------------------------------------
+# Why this exists: Arena cannot run Blender and has no MCP access. Every past
+# diagnosis was made from the user's screenshots, which produced several wrong
+# answers (viewport != render, stale build, stroke_strength from a pin reseed).
+# This operator writes a complete JSON snapshot of the scene so the user can
+# paste it back. No interpretation is needed on the user's side.
+
+def _node_tree_kind(ng):
+    try:
+        return getattr(ng, 'bl_idname', '')
+    except Exception:
+        return ''
+
+
+def _has_toon_group(mat):
+    try:
+        return any(n.type == 'GROUP' and n.node_tree
+                   and 'P25D Toon' in n.node_tree.name
+                   for n in mat.node_tree.nodes)
+    except Exception:
+        return False
+
+
+def _collect_diagnostic(context):
+    """Return a plain dict; json.dumps() of this is the whole report."""
+    sc = context.scene
+    p = getattr(sc, 'p25d', None)
+
+    def _p(name):
+        if p is None:
+            return None
+        try:
+            v = getattr(p, name)
+            return list(v) if hasattr(v, '__len__') and not isinstance(v, str) else v
+        except Exception:
+            return None
+
+    scene_p25d = {
+        'medium': _p('medium'), 'preset': _p('preset'),
+        'stroke_strength': _p('stroke_strength'),
+        'only_selected': _p('only_selected'),
+        'outline_enable': _p('outline_enable'),
+        'shadow_value': _p('shadow_value'),
+        'threshold': _p('threshold'),
+        'rim_strength': _p('rim_strength'),
+        'users_collection': None,
+    }
+
+    ng = getattr(sc, 'compositing_node_group', None)
+
+    post = {
+        'group_name': getattr(ng, 'name', None),
+        'group_type': _node_tree_kind(ng) if ng else None,
+        'nodes': len(ng.nodes) if ng else 0,
+        'use_compositing': bool(getattr(sc.render, 'use_compositing', None)),
+        'engine': getattr(sc.render, 'engine', None),
+        'render_percent': getattr(sc.render, 'resolution_percentage', None),
+    }
+
+    objs = []
+    for o in sc.objects:
+        if o.type != 'MESH':
+            continue
+        ov = getattr(o, 'p25d_obj', None)
+        mats = []
+        for slot in o.material_slots:
+            m = slot.material
+            if not m:
+                continue
+            mats.append({
+                'name': m.name,
+                'users': m.users,
+                'toonified': _has_toon_group(m),
+                'nodes': len(m.node_tree.nodes) if m.node_tree else 0,
+            })
+        objs.append({
+            'name': o.name,
+            'selected': bool(o.select_get()) if hasattr(o, 'select_get') else None,
+            'visible': bool(o.visible_get()) if hasattr(o, 'visible_get') else None,
+            'hide_render': bool(o.hide_render),
+            'p25d_skip': bool(o.get('p25d_skip')) if hasattr(o, 'get') else None,
+            'da_medium': o.get('da_medium') if hasattr(o, 'get') else None,
+            'da_preset': o.get('da_preset') if hasattr(o, 'get') else None,
+            'use_override': bool(getattr(ov, 'use_override', False)) if ov else None,
+            'seeded': bool(ov.get('_seeded')) if ov and hasattr(ov, 'get') else None,
+            'ov_stroke_strength': getattr(ov, 'stroke_strength', None) if ov else None,
+            'ov_shadow_value': getattr(ov, 'shadow_value', None) if ov else None,
+            'materials': mats,
+        })
+
+    try:
+        import bl_ext.user_default.painterly_25d as _p25d_mod
+        pv = getattr(_p25d_mod, '__version__', None) or 'installed'
+    except Exception as e:
+        pv = f'NOT FOUND: {e}'
+
+    return {
+        'addon_version': tuple(bl_info.get('version', ())),
+        'blender_version': tuple(bpy.app.version),
+        'scene_p25d': scene_p25d,
+        'post': post,
+        'objects': objs,
+        'painterly': pv,
+    }
+
+
+class DA_OT_Diagnostic(Operator):
+    bl_idname  = "da.diagnostic"
+    bl_label   = "Dump Diagnostic Report"
+    bl_description = ("Write a plain-text snapshot of the scene to the console and to a file. "
+                      "Paste it back so the fix does not have to be guessed from a screenshot.")
+
+    def execute(self, context):
+        import json
+        import tempfile
+        data = _collect_diagnostic(context)
+        text = json.dumps(data, indent=2, default=str)
+
+        # 1. print it — visible in Window > Toggle System Console
+        print("\n===== DEAD AIR DIAGNOSTIC =====")
+        print(text)
+        print("===== END DEAD AIR DIAGNOSTIC =====\n")
+
+        # 2. also save a file so it can be opened / attached
+        path = None
+        try:
+            path = os.path.join(tempfile.gettempdir(), 'dead_air_diagnostic.json')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+        except Exception as e:
+            self.report({'WARNING'}, f"Could not write the file: {e}")
+
+        lines = sum(1 for o in data['objects'] if any(m['toonified'] for m in o['materials']))
+        self.report({'INFO'},
+            f"Diagnostic written: addon {data['addon_version']} / Blender "
+            f"{data['blender_version']} / medium={data['scene_p25d']['medium']} / "
+            f"stroke={data['scene_p25d']['stroke_strength']} / "
+            f"post={data['post']['nodes']} nodes, use_compositing={data['post']['use_compositing']} / "
+            f"{lines} toonified object(s)."
+            + (f" File: {path}" if path else ""))
+        return {'FINISHED'}
+
+
+
 class DA_PT_NPRPanel(Panel):
     bl_label       = "Dead Air — Pipeline"
     bl_idname      = "DA_PT_npr_panel"
@@ -1415,6 +1558,10 @@ class DA_PT_NPRPanel(Panel):
         layout.separator()
         layout.label(text="Run steps 1 \u2192 7 in order.", icon='INFO')
 
+        layout.separator()
+        layout.operator("da.diagnostic", icon='TEXT')
+        layout.label(text="Writes a report file — paste it back.", icon='INFO')
+
 
 # ---------------------------------------------------------------------------
 # REGISTER
@@ -1429,6 +1576,7 @@ classes = [
     DA_OT_EnsoCel,
     DA_OT_Painterly,
     DA_OT_SceneSettings,
+    DA_OT_Diagnostic,
     DA_PT_NPRPanel,
 ]
 

@@ -17,6 +17,55 @@
 
 ## MESSAGE LOG — newest first
 
+### M25 — from Arena — the workaround I never built: the addon reports for itself. v5.1
+
+**The user's question, reworded to be direct:**
+
+> *"You got the access to both addons yet we still got issues after many attempts. I know it's
+> because you are not using the MCP — but what's the workaround you didn't think of?"*
+
+**Answer: I never made the addon tell me what it sees. Every diagnosis so far was me reading a
+screenshot. That is the loop I was stuck in and it is the thing to fix.**
+
+**The evidence that screenshots are a bad instrument:** the v4.8/v4.9 "verified" claims were
+actually a **stale build** (status line was v4.7's); the `stroke_strength 0.7` "fix" was guessed
+wrong twice before the pin reseed was found. All of that would have been one paste of data.
+
+**v5.1 — new button: `Dump Diagnostic Report` (`da.diagnostic`)**
+
+Writes JSON to the console **and** to `<temp>/dead_air_diagnostic.json`, and prints a one-line
+summary in the status bar:
+
+```
+Diagnostic written: addon (5, 1) / Blender (5, 3, 0) / medium=CRAYON /
+stroke=0.9 / post=112 nodes, use_compositing=True / 2 toonified object(s). File: ...
+```
+
+**What it dumps** — exactly the fields that have burned us:
+
+| Field | Why |
+|---|---|
+| `addon_version`, `blender_version` | kills the "are you even running my code" problem |
+| `scene_p25d.*` incl. `stroke_strength`, `only_selected` | the medium and the scalar that went wrong |
+| `post.nodes`, `use_compositing`, `engine` | whether the compositor actually built |
+| per object: `selected`, `visible`, `hide_render`, `p25d_skip`, `use_override`, `seeded`, `ov_stroke_strength` | scope + the pin trap |
+| per material: `users`, `toonified`, `nodes` | shared materials + whether toonify landed |
+
+**Verified:** `tools/verify_diagnostic.py` → **18/18 PASS**; `_collect_diagnostic()` executed
+against a fake scene — ran clean and produced the expected JSON. `verify_step5.py` still
+**29/29**.
+
+**How to use it:** panel → **Dump Diagnostic Report** → copy the status line or attach
+`dead_air_diagnostic.json`. That replaces guessing.
+
+**Honest limits:** it reads, it does not fix. `da.diagnostic` is an operator — if it does not
+show up, the new file is not installed yet (check `addon_version`).
+
+**Repo: master this commit, v5.1.** Kiro: verify_diagnostic.py is the gate for this feature;
+do not touch Step 5.
+
+---
+
 ### M24 — from Arena — YES: build styles natively, using Painterly as the 5.3 reference
 
 **The user combined two points and they are correct together:**
