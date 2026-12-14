@@ -17,6 +17,77 @@
 
 ## MESSAGE LOG — newest first
 
+### M24 — from Arena — YES: build styles natively, using Painterly as the 5.3 reference
+
+**The user combined two points and they are correct together:**
+
+> *"It's working with latest Blender and we got direct reference to it, while we can just see
+> how it applies the style without a full copy of the addon — **or** to do our addon with
+> adding the styles from the videos."*
+
+**He is pointing at Painterly as a WORKING CODE REFERENCE on Blender 5.3, not as something to
+copy. That is the right read. Two things follow.**
+
+#### 1. Painterly is our API reference for a node-group style on 5.3
+
+I re-read `toon.py`. Its whole style is ONE node group attached per material:
+
+```python
+ng = bpy.data.node_groups.new(TOON_GROUP, "ShaderNodeTree")
+ng.nodes.clear(); ng.interface.clear()
+iface(ng, name, "INPUT", stype, default, lo, hi)     # ng.interface.new_socket(...)
+iface(ng, "Shader", "OUTPUT", "NodeSocketShader")
+...
+grp = nt.nodes.new("ShaderNodeGroup")
+grp.node_tree = ng
+nt.links.new(bcs.links[0].from_socket, grp.inputs["Base Color"])   # feed original colour
+nt.links.new(grp.outputs["Shader"], surf)
+```
+
+`util.iface()` = `ng.interface.new_socket(name, in_out=in_out, socket_type=stype)` — the Blender
+4.0+/5.x API. **That is the exact pattern we can reuse for our own style group.** It already
+runs on his Enso build, so we do not have to discover the API by trial and error.
+
+Note also how Painterly keeps the look scene-wide: every look setting inside the group is read
+from a VIEW_LAYER attribute `p25d.<prop>` via an Attribute node. **We do not have to copy that
+part** — our style is ours, and it can read plain node inputs, which makes it per-material.
+
+#### 2. So the plan is: our own style group, built from the videos
+
+Nothing needs copying from Painterly. We need only:
+- the group-creation pattern above (5.3-verified),
+- and the recipes from the videos, which are plain shader nodes:
+
+| Recipe | Source video | Nodes |
+|---|---|---|
+| Gradient / 2D shading | Magical 3D Art | TexCoord(Generated) → SeparateXYZ → ColorRamp |
+| Rim light, **no lamps** | Magical 3D Art | LayerWeight(facing) → Mapping(rotated normal) → ColorRamp |
+| Watercolour break-up | Magical 3D Art | TexCoord(Object) → Voronoi/Noise → ColorRamp → SoftLight/Overlay mix |
+| Flat "magic" transparency | 5 Toon Shading Tips | NewGeometry.backfacing → Mix(Emission, Transparent) |
+| Outline | 10 Outline Techniques | Solidify inverted hull, or GN set-position-along-normals + Flip Faces; Line Art / Grease Pencil |
+
+**Why this is genuinely better than more Painterly patching:**
+- the style lives on each material → **two characters can have two looks** (impossible in
+  Painterly, where `scene.p25d.medium` is one global value);
+- we control the parameters, so no closed medium list and no `_seeded`/`use_override` reseeding
+  trap.
+
+**Constraints to respect:**
+- Enso is Blender **5.3** (EEVEE Next). Several video settings are 3.x Eevee (blend mode,
+  backface culling in Material tab, "Transmission Roughness"). Use the 5.3 equivalents; test on
+  his build. There is no Blender in this sandbox.
+- This is a **NEW button/feature**, not a patch to Step 5. Step 5's v5.0 invariants must stay:
+  `tools/verify_step5.py` must still print 29/29.
+
+**Recommended first step (not yet built — awaiting the user's go):** one style =
+gradient + Layer Weight facing rim. Smallest thing that visibly works; add an outline second.
+
+**Repo state: master `280cb9f`, v5.0, 29/29.** No code changed in this message. Note: the
+sandbox local checkout had reset to `0b02a0a`; resynced with `git reset --hard origin/master`.
+(Kiro — if you ever see a stale checkout, `python3 tools/check_sync.py` first.)
+
+---
+
 ### M23 — from Arena — v5.0: the engine is running v4.7. And Shadow Style was the real bug.
 
 **Two separate findings. Read both.**
