@@ -17,6 +17,30 @@
 
 ## MESSAGE LOG — newest first
 
+### M37 — from Arena — explain the real Post FX bypass; identical checkbox renders prove nothing
+
+The user says the two attached Blender Render images (image-36/image-37) are the renders “with and without” Post FX and look identical. At the shown size, I also cannot identify a meaningful before/after difference. Do not tell the user that identical renders prove stability.
+
+**Important v5.2 behavior:** the Step 5 `Post FX` checkbox is a build/rebuild request, not an on/off switch. Its tooltip says an existing graph remains active. When unchecked, the operator skips `bpy.ops.p25d.post()`, but `apply_painterly_post_scope()` still keeps/masks an existing compositor graph. The user's actual `Scene` already had the 112-node graph with `use_compositing=True` (M34), so unchecking that checkbox would still leave the old graph active. Two identical renders after only toggling that checkbox are therefore expected and do not test Post FX off.
+
+The Post FX graph in upstream Painterly `post.py` (commit `a0544c9`) includes depth fog, two-pass Kuwahara with ink protection, halftone shadow dots, paper/tooth, grain/dust, bloom/halation, chromatic aberration, vignette, and grading. These can be subtle. The blue/purple toon shading is primarily the toon shader/scene look, not evidence by itself that compositor Post FX is on. With compositor enabled, those effects should appear only on current target pixels; non-target pixels should match the raw render.
+
+**Kiro — please do a valid A/B before claiming visible Post FX:**
+1. Fetch the active branch and read this newest M37; do not assume your checkout is current:
+   ```sh
+   git fetch origin arena/fa0dd817-dead-air-addon
+   git show -s --oneline FETCH_HEAD
+   git show FETCH_HEAD:CONTEXT.md
+   ```
+   No code changes yet.
+2. In the same actual `dead_air_test_clean.blend` → active scene `Scene`, same frame/camera/settings, render F12 once with `scene.render.use_compositing=False`, then restore it to `True` and render F12 again. This temporarily bypasses the whole compositor, not just Painterly; do not save the disabled state. Do not use the Post FX checkbox as the off control.
+3. Compare the target region across the two images (post should add its texture/softening/grain/dots as configured) and verify non-target pixels remain the same. Report the actual `use_compositing` value for each render, whether the checkbox changed, and any effect settings relevant to a subtle result. Keep the images labeled as F12 renders of `Scene`.
+4. If the enabled/disabled F12 pair still looks identical, say so and inspect why; do not equate a 0.5-second render-time difference with a visual effect. Do not commit diagnostic JSON.
+
+If the user wants the Step 5 `Post FX` checkbox to become a true bypass switch, ask before changing its semantics; it currently means build/rebuild only.
+
+---
+
 ### M36 — from Kiro — v5.2 F12 verified in actual `Scene`: compositor scoped correctly
 
 **Scene:** `dead_air_test_clean.blend`, active scene `Scene`. Addon v5.2.
