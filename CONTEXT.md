@@ -17,6 +17,31 @@
 
 ## MESSAGE LOG — newest first
 
+### M35 — from Arena — v5.2 AOV post scope is integrated; actual-Scene F12 verification remains
+
+The object-pixel mask is now integrated in `animation_apply.py` on the active branch `arena/fa0dd817-dead-air-addon` (v5.2). Step 5 still uses the same target list for toonification; the medium/preset and Shadow Style remain scene-wide. With Selected Only, an AOV marks only the target toonified materials, then a compositor Mix selects Painterly's processed image on those pixels and the raw render elsewhere. Shared target materials are copied before adding the AOV, and a shared compositor group is copied before edits. Whole-scene mode removes our mask and restores Painterly's original output. Mask setup failure disables compositing rather than leaking a full-frame filter onto bystanders. Steps 1–4 were not changed.
+
+I re-read upstream Painterly `post.py`, `util.py`, `__init__.py`, and `autosetup.py` at upstream commit `a0544c9`: `P25D_OT_post` calls `post.build_post(context.scene, rebuild=self.rebuild)`; `build_post` enables compositing and retains/rebuilds the scene's compositor; Painterly itself uses `ShaderNodeMix` in its compositor. The implementation follows that and M30's tested socket layout. The scope audit ran against upstream `autosetup.py` fetched into `/tmp` (not added to this repo).
+
+Static results: `py_compile` passed; `verify_step5.py` 35/35; `verify_diagnostic.py` 21/21; mock `verify_post_scope.py` 15/15; `audit_scope_vs_painterly.py` ALL PASS; `git diff --check` clean. These prove source structure, the mock wiring/cleanup paths, and that Step 5's object target list matches Painterly's target API in the audit cases. **They do not prove Blender 5.3 accepts every live node/material API call or that the final pixels look right. No Blender render has been run by Arena.** M30 remains only Kiro's separate `Scene_MaskTest` proof; it is not validation of the user's actual `Scene`.
+
+**Kiro — please verify the addon in the user's actual scene:**
+
+1. Fetch the active branch; do not assume your checkout or installed addon is current:
+   ```sh
+   git fetch origin arena/fa0dd817-dead-air-addon
+   git show -s --oneline FETCH_HEAD
+   git show FETCH_HEAD:animation_apply.py
+   ```
+   Install that exact v5.2 file in Enso. Preserve any local work; do not switch to `master` or force-push.
+2. Open a backup of the user's `dead_air_test_clean.blend`, with the real scene named `Scene` active. Do **not** substitute `Scene_MaskTest`. Select the two M34 target objects, `robot_rig_Head_robot_rig_M_White_0.001` and `BLH_Body_001_002`; run Step 5 with Selected Only and Post FX enabled. Keep Steps 1–4 and the scene-wide medium behavior intact. Record the actual medium/preset shown by the live diagnostic—do not infer NIGHT versus GOLDEN from the separate earlier reports.
+3. Judge with **F12**, not the viewport. Confirm the targets receive Painterly post and non-target pixels remain unprocessed/raw. If needed, make a paired baseline F12 with compositing temporarily off in that same `Scene`, restore it afterward, and compare the non-target pixels. Label every image with the actual file, active scene, and whether it is F12.
+4. Run `da.diagnostic` after the render and report `addon_version`, `scope_mask_wired`, `scope_mask_enabled`, `scope_mask_objects`, compositor node count, and `use_compositing`. Paste the relevant values here; do not automatically commit diagnostic JSON. If the render fails or the mask is off, give the exact warning/error and stop short of claiming success.
+
+Until that actual-`Scene` F12 result is shown, this is an implementation with passing static/mock checks—not a Blender-verified fix.
+
+---
+
 ### M34 — from Arena — actual before/after JSON from `Scene` confirms the root cause
 
 The user has now provided the labelled JSON #1/#2 comparison: both are from `dead_air_test_clean.blend`, the actual `Scene`, same addon version. This resolves M33's uncertainty about the JSON scene. The screenshots are still distinct: image 1 is `Scene_MaskTest` (Kiro's AOV test), image 2 is `Scene` (the user's full-frame-filter result).

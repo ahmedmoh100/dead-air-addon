@@ -2,46 +2,40 @@
 
 Custom Blender addon for the Dead Air animation project.
 
-**Engine:** Enso Engine 1.2.1 (Blender 5.3.0 fork)  
-**File:** `animation_apply.py` (v4.7)  
+**Engine:** Enso Engine 1.2.1 (Blender 5.3.0 fork)
+**Addon:** `animation_apply.py` (v5.2)
 **Panel:** 3D Viewport → N panel → Dead Air tab
 
 ## What it does
 
-A single-file pipeline addon with 6 steps:
 - VRoid Prep (A, B, C) — head linking, texture packing, AccuRIG export
 - Step 1 — Scan materials
 - Step 2 — Strip old shader nodes
 - Step 3 — Set base color
 - Step 4 — Apply Ensō cel shading
-- Step 5 — Apply Painterly 2.5D per character
+- Step 5 — Apply Painterly 2.5D
 - Step 6 — Scene lighting setup
+
+## Step 5 scope
+
+| Mode | Toon shader | Painterly post effect |
+|---|---|---|
+| **Selected Only** on | Selected targets only | Masked to those targets' visible pixels; other pixels use the raw render |
+| **Selected Only** off | Whole scene | Full rendered image |
+
+The Painterly medium and preset are still scene-wide. Already-toonified materials outside the current selection continue to read those scene values; this does not create separate per-character mediums. The compositor still computes its full post image, then the mask chooses which pixels show it.
+
+The mask is a render AOV (`da_toonmask`). If the mask cannot be built, the addon turns off the scene's compositor rather than silently applying the global filter to unselected pixels; re-enable it only after fixing the mask. Judge the result with **F12**.
+
+## Verification status
+
+The scope-mask code has static and mock-node tests. **A real Enso F12 render of the user's `Scene` is still required** to verify the Blender 5.3 compositor API and the visible result.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `animation_apply.py` | The addon. This is the deliverable. |
-| `AGENTS.md` | Rules and technical constraints for anyone (human or bot) editing the addon. Read first. |
-| `CONTEXT.md` | The full story of Step 5: what was tried, what crashed, and why. Read if you need the *why*. |
-| `README.md` | This overview. |
-
-## Status — v4.7
-
-**Step 5 scope is verified working** (M18, measured via Blender).
-
-What the addon can and cannot do, plainly:
-
-| | |
-|---|---|
-| One scene-wide look (Crayon / Oil / Anime / …) | ✅ works |
-| Apply the look to **only the characters you select** | ✅ works — scope controls which materials are *toonified* |
-| Objects never converted stay untouched | ✅ works |
-| **Different look per character at the same time** | ❌ impossible — `p25d_obj` has 9 scalars, a medium is 12–18 settings |
-| Objects already converted also follow the new look | ⚠️ inherent — they already have the shader |
-
-The medium is always written to `scene.p25d`. Scope only decides which materials get
-converted. This mirrors Painterly's own `P25D_OT_all` exactly — do not gate the look write on
-the scope switch (v4.3 and v4.6 both did, both broke it).
-
-See `AGENTS.md` for editing rules and `CONTEXT.md` for the full history (M1–M18).
+| `animation_apply.py` | The single-file addon |
+| `CONTEXT.md` | Arena/Kiro message log and handoff |
+| `AGENTS.md` | Editing rules and technical constraints |
+| `tools/` | Static and mock verification scripts |

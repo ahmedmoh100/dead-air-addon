@@ -51,7 +51,8 @@ chk("look write has no scope term",
 chk("no false 'Post FX will be SKIPPED' claim",
     "POST FX WILL BE SKIPPED" not in code.upper()
     and "SKIPPED OTHERWISE" not in code.upper())
-chk("post gated only on apply_post", "if self.apply_post:" in code)
+chk("p25d.post requires requested post, toonified work, and an isolated compositor",
+    "if self.apply_post and done > 0 and compositor_isolated:" in code)
 
 # --- Post FX is verified, not assumed -----------------------------------
 chk("post read back via compositing_node_group",
@@ -104,8 +105,22 @@ chk("apply_post label no longer says 'whole scene only'",
     "whole scene only" not in ui.lower())
 chk("apply_post no longer claims it is skipped under Selected Only",
     "skipped otherwise" not in ui.lower())
-chk("apply_post description says it runs regardless of scope",
-    "whether or not" in ui.lower())
+chk("apply_post explains scope-aware compositor output",
+    "masks its output to the selected toonified pixels" in ui.lower())
+scope_call = "apply_painterly_post_scope(context, objects, self.selected_only)"
+chk("Step 5 scopes the post output to the same target list", scope_call in code)
+chk("empty toonify runs still clean/mask before cancellation",
+    scope_call in code and code.find(scope_call) < code.find("if done == 0:"))
+post_scope_fn = next((n for n in tree.body
+                      if isinstance(n, ast.FunctionDef)
+                      and n.name == "apply_painterly_post_scope"), None)
+chk("scope-mask helper exists", post_scope_fn is not None)
+if post_scope_fn is not None:
+    scope_code = ast.unparse(post_scope_fn)
+    chk("scope-mask helper creates a per-material AOV", "ShaderNodeOutputAOV" in src)
+    chk("scope-mask helper restores whole-scene output", "whole_scene" in scope_code)
+    chk("mask failure disables compositor to protect others",
+        "scene.render.use_compositing = False" in scope_code)
 chk("dialog tells the user the viewport cannot show it",
     "viewport cannot show" in ui.lower() or "viewport can't show" in ui.lower())
 

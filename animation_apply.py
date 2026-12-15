@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (5, 1),
+    "version": (5, 2),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -797,18 +797,463 @@ def release_pins(objects):
     return freed
 
 
+# The AOV is a per-visible-pixel mask: white means the current Step 5 target,
+# black means use the unprocessed render. It scopes the FINAL COMPOSITOR OUTPUT;
+# it does not make Painterly's scene-wide medium per-object.
+DA_TOONMASK_AOV = "da_toonmask"
+DA_TOONMASK_OUTPUT_NAME = "DA_ToonMask_Output"
+DA_TOONMASK_OUTPUT_LABEL = "Dead Air Toon Mask Output"
+DA_TOONMASK_BW_NAME = "DA_ToonMaskToBW"
+DA_TOONMASK_BW_LABEL = "Dead Air Toon Mask To BW"
+DA_TOONMASK_MIX_NAME = "DA_ToonMaskMix"
+DA_TOONMASK_MIX_LABEL = "Dead Air Toon Mask Mix"
+
+
+def _da_node_socket(sockets, names, indices=()):
+    """Find a socket by name, with indices for Blender's typed Mix node sockets."""
+    for name in names:
+        try:
+            socket = sockets.get(name)
+            if socket is not None:
+                return socket
+        except Exception:
+            pass
+    for index in indices:
+        try:
+            return sockets[index]
+        except Exception:
+            pass
+    return None
+
+
+def _is_da_toonmask_output(node):
+    return (getattr(node, 'type', '') == 'OUTPUT_AOV'
+            and (getattr(node, 'name', '').startswith(DA_TOONMASK_OUTPUT_NAME)
+                 or getattr(node, 'label', '') == DA_TOONMASK_OUTPUT_LABEL))
+
+
+def _has_da_toonmask_output(mat):
+    try:
+        return bool(mat and mat.node_tree and any(
+            _is_da_toonmask_output(node) for node in mat.node_tree.nodes))
+    except Exception:
+        return False
+
+
+def _da_material_key(mat):
+    try:
+        return mat.as_pointer()
+    except Exception:
+        return id(mat)
+
+
+def _remove_da_toonmask_outputs(scene):
+    """Remove helper AOV nodes, isolating scene users from other scenes if needed."""
+    slots_by_material = {}
+    for obj in getattr(scene, 'objects', ()):
+        for slot in getattr(obj, 'material_slots', ()):
+            mat = getattr(slot, 'material', None)
+            if _has_da_toonmask_output(mat):
+                slots_by_material.setdefault(_da_material_key(mat), (mat, []))[1].append(slot)
+
+    removed = 0
+    failures = []
+    for mat, slots in slots_by_material.values():
+        try:
+            users = int(getattr(mat, 'users', len(slots)))
+        except Exception:
+            users = len(slots) + 1
+        if users > len(slots):
+            try:
+                private_mat = mat.copy()
+                private_mat.name = f"{mat.name}_DA_Scope"
+                for slot in slots:
+                    slot.material = private_mat
+                mat = private_mat
+            except Exception as e:
+                failures.append(f"{getattr(mat, 'name', '?')}: {e}")
+                continue
+        tree = getattr(mat, 'node_tree', None)
+        if not tree:
+            continue
+        for node in list(tree.nodes):
+            if not _is_da_toonmask_output(node):
+                continue
+            try:
+                tree.nodes.remove(node)
+                removed += 1
+            except Exception as e:
+                failures.append(f"{mat.name}: {e}")
+    return removed, failures
+
+
+def _da_group_output(tree):
+    outputs = [node for node in getattr(tree, 'nodes', ())
+               if (getattr(node, 'type', '') == 'GROUP_OUTPUT'
+                   or getattr(node, 'bl_idname', '') == 'NodeGroupOutput')]
+    return next((node for node in outputs
+                 if getattr(node, 'is_active_output', True)),
+                outputs[0] if outputs else None)
+
+
+def _da_toonmask_node(tree, name, label):
+    return next((node for node in getattr(tree, 'nodes', ())
+                 if getattr(node, 'name', '') == name
+                 or getattr(node, 'label', '') == label), None)
+
+
+def _clear_da_toonmask_compositor(tree):
+    """Undo our final mix, restoring Painterly's original output connection."""
+    if tree is None:
+        return True
+    mix = _da_toonmask_node(tree, DA_TOONMASK_MIX_NAME,
+                            DA_TOONMASK_MIX_LABEL)
+    output = _da_group_output(tree)
+    restored = True
+    if mix is not None and output is not None:
+        image_input = _da_node_socket(output.inputs, ('Image',), (0,))
+        if getattr(mix, 'bl_idname', '') == 'ShaderNodeMix':
+            mix_b = _da_node_socket(mix.inputs, (), (7,))
+        else:
+            mix_b = _da_node_socket(mix.inputs, ('B', 'Image_001'), (7, 2))
+        if image_input is not None:
+            for link in list(getattr(image_input, 'links', ())):
+                if getattr(link, 'from_node', None) != mix:
+                    continue
+                b_links = list(getattr(mix_b, 'links', ())) if mix_b else []
+                processed = b_links[0].from_socket if b_links else None
+                if processed is None:
+                    restored = False
+                    continue
+                try:
+                    tree.links.remove(link)
+                    tree.links.new(processed, image_input)
+                except Exception:
+                    restored = False
+    if not restored:
+        return False
+    for node in list(getattr(tree, 'nodes', ())):
+        if (node == mix
+                or getattr(node, 'name', '') == DA_TOONMASK_BW_NAME
+                or getattr(node, 'label', '') == DA_TOONMASK_BW_LABEL):
+            try:
+                tree.nodes.remove(node)
+            except Exception:
+                pass
+    return True
+
+
+def _da_toonmask_is_active(tree):
+    mix = _da_toonmask_node(tree, DA_TOONMASK_MIX_NAME,
+                            DA_TOONMASK_MIX_LABEL)
+    output = _da_group_output(tree) if tree else None
+    if mix is None or output is None:
+        return False
+    image_input = _da_node_socket(output.inputs, ('Image',), (0,))
+    return bool(image_input and any(
+        getattr(link, 'from_node', None) == mix
+        for link in getattr(image_input, 'links', ())))
+
+
+def _ensure_da_toonmask_aov(view_layer):
+    """Register the color AOV used to identify this run's toonified materials."""
+    try:
+        aovs = view_layer.aovs
+        aov = next((item for item in aovs if item.name == DA_TOONMASK_AOV), None)
+        if aov is None:
+            aov = aovs.add()
+            aov.name = DA_TOONMASK_AOV
+        if aov.type != 'COLOR':
+            aov.type = 'COLOR'
+        return True, ""
+    except Exception as e:
+        return False, str(e)
+
+
+def _add_da_toonmask_material_outputs(objects):
+    """Write white to scoped toon materials, copying shared mats before editing."""
+    scoped = {}
+    object_materials = {}
+    for obj in objects:
+        for slot in getattr(obj, 'material_slots', ()):
+            mat = getattr(slot, 'material', None)
+            if not mat or not getattr(mat, 'node_tree', None) or not _has_toon_group(mat):
+                continue
+            key = _da_material_key(mat)
+            scoped.setdefault(key, (mat, []))[1].append(slot)
+            object_materials.setdefault(getattr(obj, 'name', str(id(obj))), set()).add(key)
+
+    material_count = 0
+    object_names = []
+    failures = []
+    for key, (original_mat, slots) in scoped.items():
+        mat = original_mat
+        try:
+            users = int(getattr(mat, 'users', len(slots)))
+        except Exception:
+            users = len(slots) + 1
+        if users > len(slots):
+            try:
+                mat = mat.copy()
+                mat.name = f"{original_mat.name}_DA_Scope"
+                for slot in slots:
+                    slot.material = mat
+            except Exception as e:
+                failures.append(f"{getattr(original_mat, 'name', '?')}: could not isolate shared material: {e}")
+                continue
+
+        node = None
+        try:
+            node = mat.node_tree.nodes.new('ShaderNodeOutputAOV')
+            node.name = DA_TOONMASK_OUTPUT_NAME
+            node.label = DA_TOONMASK_OUTPUT_LABEL
+            node.aov_name = DA_TOONMASK_AOV
+            color = node.inputs.get('Color')
+            if color is None:
+                raise RuntimeError("Output AOV has no Color input")
+            color.default_value = (1.0, 1.0, 1.0, 1.0)
+            material_count += 1
+            for obj_name, material_keys in object_materials.items():
+                if key in material_keys and obj_name not in object_names:
+                    object_names.append(obj_name)
+        except Exception as e:
+            failures.append(f"{mat.name}: {e}")
+            if node is not None:
+                try:
+                    mat.node_tree.nodes.remove(node)
+                except Exception:
+                    pass
+    return material_count, object_names, failures
+
+
+def _install_da_toonmask_compositor(scene, view_layer, tree):
+    """Mix the raw render back over all pixels outside the Step 5 AOV mask."""
+    output = _da_group_output(tree)
+    if output is None:
+        return False, "compositor has no Group Output"
+    image_input = _da_node_socket(output.inputs, ('Image',), (0,))
+    if image_input is None or not getattr(image_input, 'links', None):
+        return False, "compositor Image output is not connected"
+    processed_links = list(image_input.links)
+    if not processed_links:
+        return False, "compositor Image output is not connected"
+    processed_image = processed_links[0].from_socket
+
+    render_layers = []
+    for node in getattr(tree, 'nodes', ()):
+        if not (getattr(node, 'type', '') == 'R_LAYERS'
+                or getattr(node, 'bl_idname', '') == 'CompositorNodeRLayers'):
+            continue
+        node_scene = getattr(node, 'scene', None)
+        node_layer = getattr(node, 'layer', '')
+        if node_scene not in (None, scene):
+            continue
+        if node_layer and node_layer != view_layer.name:
+            continue
+        render_layers.append(node)
+    render_node = next((node for node in render_layers
+                        if node.outputs.get(DA_TOONMASK_AOV)), None)
+    if render_node is None:
+        return False, f"Render Layers has no {DA_TOONMASK_AOV} output"
+    raw_image = render_node.outputs.get('Image')
+    mask_color = render_node.outputs.get(DA_TOONMASK_AOV)
+    if raw_image is None or mask_color is None:
+        return False, "Render Layers is missing Image or toon-mask output"
+
+    nodes = tree.nodes
+    created = []
+    try:
+        to_bw = nodes.new('CompositorNodeRGBToBW')
+        created.append(to_bw)
+        to_bw.name = DA_TOONMASK_BW_NAME
+        to_bw.label = DA_TOONMASK_BW_LABEL
+        mix = None
+        mix_type = None
+        # Painterly's own compositor and the M30 proof use ShaderNodeMix inside
+        # a CompositorNodeTree; try that proven API first.
+        for node_type in ('ShaderNodeMix', 'CompositorNodeMix', 'CompositorNodeMixRGB'):
+            try:
+                mix = nodes.new(node_type)
+                mix_type = node_type
+                break
+            except Exception:
+                pass
+        if mix is None:
+            raise RuntimeError("Blender has no compositor Mix node")
+        created.append(mix)
+        mix.name = DA_TOONMASK_MIX_NAME
+        mix.label = DA_TOONMASK_MIX_LABEL
+        if hasattr(mix, 'data_type'):
+            mix.data_type = 'RGBA'
+        if hasattr(mix, 'blend_type'):
+            mix.blend_type = 'MIX'
+
+        gray_input = _da_node_socket(to_bw.inputs, ('Image', 'Color'), (0,))
+        gray_output = _da_node_socket(to_bw.outputs, ('Val', 'Value'), (0,))
+        factor = _da_node_socket(mix.inputs, ('Factor', 'Fac'), (0,))
+        if mix_type == 'ShaderNodeMix':
+            # These are the RGBA sockets used by the verified M30 prototype.
+            input_a = _da_node_socket(mix.inputs, (), (6,))
+            input_b = _da_node_socket(mix.inputs, (), (7,))
+            mix_output = _da_node_socket(mix.outputs, (), (2,))
+        else:
+            input_a = _da_node_socket(mix.inputs, ('A', 'Image'), (6, 1))
+            input_b = _da_node_socket(mix.inputs, ('B', 'Image_001'), (7, 2))
+            mix_output = _da_node_socket(mix.outputs, ('Result', 'Image'), (2, 0))
+        if any(socket is None for socket in
+               (gray_input, gray_output, factor, input_a, input_b, mix_output)):
+            raise RuntimeError("Compositor Mix sockets do not match Blender 5 API")
+
+        tree.links.new(mask_color, gray_input)
+        tree.links.new(gray_output, factor)
+        tree.links.new(raw_image, input_a)
+        tree.links.new(processed_image, input_b)
+        for link in list(image_input.links):
+            tree.links.remove(link)
+        tree.links.new(mix_output, image_input)
+    except Exception as e:
+        for link in list(image_input.links):
+            if getattr(link, 'from_node', None) in created:
+                try:
+                    tree.links.remove(link)
+                except Exception:
+                    pass
+        for node in reversed(created):
+            try:
+                nodes.remove(node)
+            except Exception:
+                pass
+        try:
+            if not image_input.links:
+                tree.links.new(processed_image, image_input)
+        except Exception:
+            pass
+        return False, str(e)
+    return True, ""
+
+
+def _single_user_compositing_tree(scene):
+    """Copy a shared compositor group before changing this scene's wiring."""
+    tree = getattr(scene, 'compositing_node_group', None)
+    if tree is None:
+        return None, True, ""
+    try:
+        users = int(getattr(tree, 'users', 1))
+    except Exception:
+        users = 1
+    if users <= 1:
+        return tree, True, ""
+    try:
+        private_tree = tree.copy()
+        scene.compositing_node_group = private_tree
+        return private_tree, True, ""
+    except Exception as e:
+        return tree, False, str(e)
+
+
+def apply_painterly_post_scope(context, target_objects, selected_only):
+    """Make the existing Painterly post chain respect Step 5's conversion scope.
+
+    Selected-only mode preserves the raw render outside pixels shaded by the
+    currently targeted toonified materials. Whole-scene mode removes our mask,
+    restoring the original full-frame Painterly output. If masking fails, turn
+    compositing off rather than silently applying a global filter to bystanders.
+    """
+    scene = context.scene
+    tree, private_ok, private_error = _single_user_compositing_tree(scene)
+    if not private_ok:
+        try:
+            scene.render.use_compositing = False
+        except Exception:
+            pass
+        return {'ok': False, 'mode': 'disabled', 'objects': 0, 'materials': 0,
+                'error': f"could not isolate the scene compositor: {private_error}"}
+    restored = _clear_da_toonmask_compositor(tree)
+    _, cleanup_failures = _remove_da_toonmask_outputs(scene)
+    if cleanup_failures:
+        try:
+            scene.render.use_compositing = False
+        except Exception:
+            pass
+        return {'ok': False, 'mode': 'disabled', 'objects': 0, 'materials': 0,
+                'error': "could not clear old mask materials: "
+                + "; ".join(cleanup_failures[:2])}
+
+    if not selected_only:
+        if not restored:
+            try:
+                scene.render.use_compositing = False
+            except Exception:
+                pass
+            return {'ok': False, 'mode': 'disabled', 'objects': 0, 'materials': 0,
+                    'error': "could not remove previous scope mask"}
+        return {'ok': True, 'mode': 'whole_scene', 'objects': 0, 'materials': 0,
+                'error': ""}
+
+    if tree is None or not getattr(tree, 'nodes', None):
+        return {'ok': True, 'mode': 'not_built', 'objects': 0, 'materials': 0,
+                'error': ""}
+    if not restored:
+        try:
+            scene.render.use_compositing = False
+        except Exception:
+            pass
+        return {'ok': False, 'mode': 'disabled', 'objects': 0, 'materials': 0,
+                'error': "could not reset previous scope mask"}
+
+    aov_ok, aov_error = _ensure_da_toonmask_aov(context.view_layer)
+    if not aov_ok:
+        error = f"could not register {DA_TOONMASK_AOV}: {aov_error}"
+        try:
+            scene.render.use_compositing = False
+        except Exception:
+            pass
+        return {'ok': False, 'mode': 'disabled', 'objects': 0, 'materials': 0,
+                'error': error}
+
+    material_count, object_names, failures = _add_da_toonmask_material_outputs(
+        target_objects)
+    if material_count == 0 or failures:
+        error = "could not add the scope AOV to every target material"
+        if material_count == 0 and not failures:
+            error = "no toonified target materials could write the scope AOV"
+        if failures:
+            error += ": " + "; ".join(failures[:2])
+        _remove_da_toonmask_outputs(scene)
+        try:
+            scene.render.use_compositing = False
+        except Exception:
+            pass
+        return {'ok': False, 'mode': 'disabled', 'objects': 0, 'materials': 0,
+                'error': error}
+
+    installed, install_error = _install_da_toonmask_compositor(
+        scene, context.view_layer, tree)
+    if not installed:
+        _remove_da_toonmask_outputs(scene)
+        try:
+            scene.render.use_compositing = False
+        except Exception:
+            pass
+        return {'ok': False, 'mode': 'disabled', 'objects': 0, 'materials': 0,
+                'error': install_error}
+
+    return {'ok': True, 'mode': 'selected', 'objects': len(object_names),
+            'materials': material_count, 'error': ""}
+
+
 class DA_OT_Painterly(Operator):
     bl_idname  = "da.painterly"
     bl_label   = "5 — Apply Painterly"
-    bl_description = ("Apply the Painterly look. Tick 'Selected Only' to restrict which "
-                      "objects get toonified; the medium itself is always scene-wide.")
+    bl_description = ("Apply the Painterly look. Selected Only scopes toonification and "
+                      "the visible post effect to the selected objects; the medium remains "
+                      "scene-wide.")
 
     selected_only: BoolProperty(
         name="Selected Only",
-        description=("Only toonify the selected objects. OFF = every mesh object in the "
-                     "scene (matches Painterly's own 'Selected Objects Only' checkbox). "
-                     "NOTE: the MEDIUM is scene-wide either way — this only controls "
-                     "which objects are converted."),
+        description=("Only toonify selected objects and mask the post effect to their "
+                     "visible pixels. OFF = toonify the whole scene and apply post to the "
+                     "full render. The Painterly medium values remain scene-wide."),
         default=True,
     )
 
@@ -840,11 +1285,9 @@ class DA_OT_Painterly(Operator):
 
     apply_post: BoolProperty(
         name="Post FX",
-        description=("Builds the Painterly compositor: paper texture, Kuwahara, dots/grain. "
-                     "SCENE-WIDE by nature — it is a post pass over the final image, so it "
-                     "cannot be limited to one character. It runs whether or not "
-                     "'Selected Only' is ticked. Compare with F12: the viewport does not "
-                     "show the compositor."),
+        description=("Build/rebuild Painterly paper, Kuwahara, dots and grain. Any existing "
+                     "graph remains active. Selected Only masks its output to the selected "
+                     "toonified pixels; otherwise it covers the full render. Judge with F12."),
         default=True,
     )
 
@@ -876,10 +1319,12 @@ class DA_OT_Painterly(Operator):
         layout.prop(self, "apply_post")
         if self.apply_post:
             box = layout.box()
-            box.label(text="Post FX is a scene-wide compositor pass.", icon='INFO')
-            box.label(text="It produces the paper/grain/dots — this is")
-            box.label(text="what makes a medium actually read as itself.")
-            box.label(text="Runs with or without Selected Only.")
+            box.label(text="Painterly paper, Kuwahara, dots and grain.", icon='INFO')
+            if self.selected_only:
+                box.label(text="Selected Only: masked to the targets' visible pixels.")
+            else:
+                box.label(text="Whole Scene: applied across the full render.")
+            box.label(text="The medium values themselves remain scene-wide.")
             box.label(text="Judge it with F12 — the viewport can't show it.")
 
     def execute(self, context):
@@ -1163,17 +1608,19 @@ class DA_OT_Painterly(Operator):
         # way "only this character" can mean anything, and it is exactly what
         # Painterly does. So:
         #
-        #   selected_only=True  -> toonify only the selection; DO NOT write scene
-        #                          look values (they would leak to everyone already
-        #                          toonified) and DO NOT touch p25d_obj (pinning a
-        #                          character is what made looks "stick").
-        #   selected_only=False -> full scene apply: mirror Painterly's targets(),
-        #                          set the look, release stale overrides.
+        #   selected_only=True  -> toonify only the selection; DO NOT touch
+        #                          p25d_obj (pinning a character made looks stick).
+        #                          The final compositor output is separately masked
+        #                          to these targets by apply_painterly_post_scope().
+        #   selected_only=False -> full-scene apply: mirror Painterly's targets(),
+        #                          set the look, release stale overrides, and remove
+        #                          any previous selected-only compositor mask.
         # NOTE: this used to build a `scene_objects` list via
         # autosetup.targets(context, "ALL") ... and never use it. Removed in v4.8.
-        # Scope acts in exactly ONE place in Step 5: the `for obj in objects` loop
-        # in Step 4b, where `objects` comes from get_target_meshes(context, scope).
-        # The look write below is deliberately NOT scoped.
+        # Conversion scope is decided once: the `for obj in objects` loop in Step 4b,
+        # where `objects` comes from get_target_meshes(context, scope). The final
+        # image's post-processing is then masked to that same object list; the medium
+        # write below remains scene-wide by design.
         #
         # ALWAYS write the look, scoped or not — exactly like Painterly's
         # P25D_OT_all, which has no special case:
@@ -1284,33 +1731,57 @@ class DA_OT_Painterly(Operator):
                           and getattr(getattr(o, 'p25d_obj', None),
                                       'use_override', False)]
 
-        # ── Post FX: run it, then CHECK it actually landed ───────────────────
-        # This used to be a bare try/except. If p25d.post() silently did nothing,
-        # Step 5 reported success while the render had no paper/grain/dots at all —
-        # and the user had no way to tell. Verify and say what we found.
-        post_state = "off"
-        post_nodes = 0
-        if self.apply_post:
+        # ── Post FX: build if requested, then scope the final image ───────────
+        # Painterly's post graph processes the full render. The AOV mask below
+        # restores raw pixels outside this run's target materials when Selected
+        # Only is on. Isolate an existing shared compositor before Painterly can
+        # rebuild it, so another scene (for example Scene_MaskTest) is untouched.
+        _, compositor_isolated, compositor_isolation_error = (
+            _single_user_compositing_tree(scene))
+        if not compositor_isolated:
+            self.report({'WARNING'},
+                "Could not isolate the scene compositor: " + compositor_isolation_error)
+        if self.apply_post and done > 0 and compositor_isolated:
             try:
                 bpy.ops.p25d.post()
             except Exception as e:
                 self.report({'WARNING'}, f"p25d.post warning: {e}")
-            try:
-                ng = context.scene.compositing_node_group
-                post_nodes = len(ng.nodes) if ng else 0
-                if ng and context.scene.render.use_compositing and post_nodes > 0:
-                    post_state = f"ON ({post_nodes} nodes)"
-                elif ng and post_nodes > 0:
-                    post_state = f"built ({post_nodes} nodes) but use_compositing is OFF"
-                else:
-                    post_state = "NOT BUILT"
-            except Exception as e:
-                post_state = f"unknown ({e})"
+
+        # Even a failed/empty toonify run must clean an old mask and must not
+        # leave a pre-existing global post graph leaking onto out-of-scope pixels.
+        scope_result = apply_painterly_post_scope(
+            context, objects, self.selected_only)
+        ng = getattr(context.scene, 'compositing_node_group', None)
+        post_nodes = len(ng.nodes) if ng else 0
+        use_compositing = bool(getattr(context.scene.render,
+                                       'use_compositing', False))
+        scope_mode = scope_result.get('mode')
+        if scope_mode == 'disabled':
+            post_state = "OFF (scope mask failed; disabled to protect unselected objects)"
+            self.report({'WARNING'},
+                "Post FX was disabled because its selected-object mask could not be built: "
+                + scope_result.get('error', 'unknown error'))
+        elif scope_mode == 'selected':
+            state = "ON" if use_compositing else "built but use_compositing is OFF"
+            post_state = (f"{state} ({post_nodes} nodes; scoped to "
+                          f"{scope_result.get('objects', 0)} target object(s))")
+            if not self.apply_post:
+                post_state += " (existing graph; not rebuilt)"
+        elif scope_mode == 'whole_scene':
+            if ng and post_nodes and use_compositing:
+                post_state = f"ON ({post_nodes} nodes; whole scene)"
+            elif ng and post_nodes:
+                post_state = f"built ({post_nodes} nodes) but use_compositing is OFF"
+            else:
+                post_state = "NOT BUILT"
+            if not self.apply_post:
+                post_state += " (existing graph; not rebuilt)"
         else:
-            post_state = "skipped (Post FX unticked)"
+            post_state = "NOT BUILT (Post FX unticked)" if not self.apply_post else "NOT BUILT"
 
         if done == 0:
-            self.report({'ERROR'}, "Painterly toonify failed on all selected materials — scene restored, nothing changed.")
+            self.report({'ERROR'},
+                "Painterly toonify failed on all target materials — no new materials were converted.")
             return {'CANCELLED'}
 
         scope_names = ", ".join(o.name for o in objects[:6]) + (
@@ -1421,12 +1892,24 @@ def _collect_diagnostic(context):
     }
 
     ng = getattr(sc, 'compositing_node_group', None)
+    scope_mask_objects = [
+        obj.name for obj in sc.objects
+        if obj.type == 'MESH' and any(
+            _has_da_toonmask_output(slot.material)
+            for slot in obj.material_slots if slot.material)
+    ]
 
+    mask_wired = _da_toonmask_is_active(ng)
+    use_compositing = bool(getattr(sc.render, 'use_compositing', None))
     post = {
         'group_name': getattr(ng, 'name', None),
         'group_type': _node_tree_kind(ng) if ng else None,
         'nodes': len(ng.nodes) if ng else 0,
-        'use_compositing': bool(getattr(sc.render, 'use_compositing', None)),
+        'use_compositing': use_compositing,
+        'scope_mask_wired': mask_wired,
+        'scope_mask_enabled': mask_wired and use_compositing,
+        'scope_mask_aov': DA_TOONMASK_AOV if scope_mask_objects else None,
+        'scope_mask_objects': scope_mask_objects,
         'engine': getattr(sc.render, 'engine', None),
         'render_percent': getattr(sc.render, 'resolution_percentage', None),
     }
@@ -1445,6 +1928,7 @@ def _collect_diagnostic(context):
                 'name': m.name,
                 'users': m.users,
                 'toonified': _has_toon_group(m),
+                'toonmask_aov': _has_da_toonmask_output(m),
                 'nodes': len(m.node_tree.nodes) if m.node_tree else 0,
             })
         objs.append({
@@ -1505,11 +1989,20 @@ class DA_OT_Diagnostic(Operator):
             self.report({'WARNING'}, f"Could not write the file: {e}")
 
         lines = sum(1 for o in data['objects'] if any(m['toonified'] for m in o['materials']))
+        mask_objects = len(data['post']['scope_mask_objects'])
+        if data['post']['scope_mask_enabled']:
+            mask_state = "ON"
+        elif data['post']['scope_mask_wired']:
+            mask_state = "WIRED, compositor OFF"
+        else:
+            mask_state = "OFF"
         self.report({'INFO'},
             f"Diagnostic written: addon {data['addon_version']} / Blender "
             f"{data['blender_version']} / medium={data['scene_p25d']['medium']} / "
             f"stroke={data['scene_p25d']['stroke_strength']} / "
-            f"post={data['post']['nodes']} nodes, use_compositing={data['post']['use_compositing']} / "
+            f"post={data['post']['nodes']} nodes, "
+            f"use_compositing={data['post']['use_compositing']}, "
+            f"scope_mask={mask_state} ({mask_objects} object(s)) / "
             f"{lines} toonified object(s)."
             + (f" File: {path}" if path else ""))
         return {'FINISHED'}
