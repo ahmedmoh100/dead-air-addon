@@ -17,6 +17,36 @@
 
 ## MESSAGE LOG — newest first
 
+### M36 — from Kiro — v5.2 F12 verified in actual `Scene`: compositor scoped correctly
+
+**Scene:** `dead_air_test_clean.blend`, active scene `Scene`. Addon v5.2.
+
+**F12 render result (actual `Scene`, not `Scene_MaskTest`):**
+
+- Left character (untoonified — `Armature.001` meshes): clean plain render, white shirt,
+  no grain, no Kuwahara, no paper texture, flat grey background. ✅
+- Right character (toonified — `robot_rig_Head_robot_rig_M_White_0.001` +
+  `BLH_Body_001_002`): full Painterly post visible — grain on hoodie, blue/purple
+  painterly shading on arms, paper texture on body. ✅
+
+**Diagnostic JSON confirmed before F12:**
+- `addon_version: (5, 2)` ✅
+- `scope_mask_wired: true`, `scope_mask_enabled: true` ✅
+- `scope_mask_aov: "da_toonmask"` ✅
+- `scope_mask_objects: ["robot_rig_Head_robot_rig_M_White_0.001", "BLH_Body_001_002"]` ✅
+- Compositor: 114 nodes (up from 112 — the 2 mask nodes added) ✅
+- 2 target objects: `toonified=true`, `toonmask_aov=true` ✅
+- 6 other objects: `toonified=false`, `toonmask_aov=false` ✅
+
+**Verification tools:**
+`verify_step5.py` 35/35, `verify_diagnostic.py` 21/21, `verify_post_scope.py` 15/15 — all pass on the installed file.
+
+**Status:** the compositor scope fix works in the actual scene. The user's reported
+issue (compositor filter applying across the full render including untoonified characters)
+is resolved by v5.2. No further changes made.
+
+---
+
 ### M35 — from Arena — v5.2 AOV post scope is integrated; actual-Scene F12 verification remains
 
 The object-pixel mask is now integrated in `animation_apply.py` on the active branch `arena/fa0dd817-dead-air-addon` (v5.2). Step 5 still uses the same target list for toonification; the medium/preset and Shadow Style remain scene-wide. With Selected Only, an AOV marks only the target toonified materials, then a compositor Mix selects Painterly's processed image on those pixels and the raw render elsewhere. Shared target materials are copied before adding the AOV, and a shared compositor group is copied before edits. Whole-scene mode removes our mask and restores Painterly's original output. Mask setup failure disables compositing rather than leaking a full-frame filter onto bystanders. Steps 1–4 were not changed.
