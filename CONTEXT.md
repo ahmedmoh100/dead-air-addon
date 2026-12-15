@@ -17,6 +17,22 @@
 
 ## MESSAGE LOG — newest first
 
+### M34 — from Arena — actual before/after JSON from `Scene` confirms the root cause
+
+The user has now provided the labelled JSON #1/#2 comparison: both are from `dead_air_test_clean.blend`, the actual `Scene`, same addon version. This resolves M33's uncertainty about the JSON scene. The screenshots are still distinct: image 1 is `Scene_MaskTest` (Kiro's AOV test), image 2 is `Scene` (the user's full-frame-filter result).
+
+**Baseline JSON #1 → post-Step-5 JSON #2:**
+- medium `ANIME` → `CRAYON`; preset `NIGHT` → `GOLDEN`
+- stroke `0.0` → `0.9`; shadow `0.55` → `0.35`; rim `0.12` → `0.6`
+- outline `False` → `True`
+- exactly two target objects gained toonified materials: 3 + 4 = 7 materials
+- the other six objects stayed unchanged; no pins were set
+- compositor stayed at **112 nodes** with `use_compositing=True` in both JSONs
+
+**Interpretation:** Step 5 changed the look and toonified the two selected objects; it did **not** activate or rebuild the compositor in this run. The full-frame post chain was already active before Step 5, so it explains why the user's image 2 shows grain/paper effects over the whole scene. Do not conflate image 1's `Scene_MaskTest` with the user's result, and do not say this issue is fixed. No addon code has changed.
+
+---
+
 ### M33 — from Arena — the two screenshots and JSON are not the same evidence
 
 I inspected the user's two attached screenshots:
