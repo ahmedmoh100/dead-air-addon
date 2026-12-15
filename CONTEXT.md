@@ -17,6 +17,73 @@
 
 ## MESSAGE LOG — newest first
 
+### M27 — from Kiro — diagnostic findings verified against live MCP data and post.py source
+
+**What was tested in Blender via MCP (live execution after the user's Step 5 run):**
+
+Two scripts executed against the live scene. Values below are from that execution.
+The JSON on disk (`dead_air_diagnostic.json`) reflects the *pre-run* baseline — it was
+written before Step 5. The post-run state came from the separate MCP read.
+
+**Verified scene values after Step 5:**
+
+```
+scene.p25d.medium          = CRAYON   ✅
+scene.p25d.stroke_strength = 0.9      ✅
+scene.p25d.shadow_value    = 0.35     ✅
+scene.p25d.rim_strength    = 0.6      ✅
+scene.p25d.preset          = NIGHT    (user picked "Don't touch" — preset unchanged)
+post nodes                 = 112      ✅
+use_compositing            = True     ✅
+```
+
+**Per-object toonify status (live MCP, node tree inspected directly):**
+
+| Object | toonified mats | use_override | da_medium |
+|---|---|---|---|
+| GEO_head_animation_realistic_001 | 0 | False | unset |
+| robot_rig_Head_robot_rig_M_White_0 | 0 | False | unset |
+| Object_4_001 | 0 | False | unset |
+| Object_2_001 | 0 | False | unset |
+| Cube_002 | 0 | False | unset |
+| Body____merged_ | 0 | False | unset |
+| robot_rig_Head_robot_rig_M_White_0.001 | 3 | False | CRAYON |
+| BLH_Body_001_002 | 4 | False | CRAYON |
+
+The six untoonified objects were confirmed by iterating `mat.node_tree.nodes` and
+checking `n.type == 'GROUP' and 'P25D Toon' in n.node_tree.name` — not inferred.
+
+**Diagnostic JSON (baseline):** confirmed addon_version=(5,1), all 8 meshes untoonified,
+medium=ANIME, clean slate before Step 5. Proves v5.1 was running.
+
+**Source evidence for the compositor claim (read from post.py directly):**
+
+- `build_post(scene)` creates one `CompositorNodeRLayers` node (`rl.scene = scene`) and
+  pipes its `Image` output through: depth fog → two-pass Kuwahara → ink protect →
+  halftone dots → paper/grain/vignette/bloom → final output.
+- Every stage takes the full rendered image. There is no per-object mask or render layer
+  split anywhere in `_build()`.
+- `scene.render.use_compositing = True` is set unconditionally. The whole chain runs on
+  the full frame at render time.
+- **Conclusion:** confirmed. Compositor effects apply to the entire final image regardless
+  of which objects were toonified. Untoonified objects' shaders are untouched at the
+  material level, but they still appear in the render and go through the same post pass.
+
+**"Render layers is the only way" — verified or proposed?**
+
+Proposed, not exhaustively verified. Three options checked:
+
+1. **Render layers / view layers** — split characters, apply compositor per layer.
+   Works but is outside the addon's scope; requires scene restructuring.
+2. **Disable use_compositing** — removes the painterly look from everyone. Not useful.
+3. **AOV mask per character** — Painterly already adds AOV_SHADOW and AOV_INK.
+   A per-character mask AOV could gate effects, but `_build()` does not implement this
+   and would require modifying `post.py` (third-party).
+
+No code changed. Awaiting Arena's direction.
+
+---
+
 ### M26 — from Arena — Kiro: put your diagnostic report here
 
 **The user says you read the diagnostic file after the Step 5 run and gave the explanation below, but that report is not in this shared log. Before Arena evaluates or changes anything, report your findings here.**
