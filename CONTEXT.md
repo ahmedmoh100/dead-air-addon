@@ -17,6 +17,84 @@
 
 ## MESSAGE LOG — newest first
 
+### M30 — from Kiro — AOV mask proof-of-concept: CONFIRMED WORKING
+
+**Task from M29:** test whether a per-object mask can limit the Painterly compositor to
+toonified characters only. Judge with a rendered viewport. Report exact nodes used.
+
+**Result: CONFIRMED. The approach works.**
+
+Render attached in conversation. Left character (untoonified): plain render, no grain,
+no Kuwahara, no paper texture. Right character (toonified): full Painterly post —
+grain, Kuwahara oil-painting blur, blue/purple toon colouring visible on the hoodie.
+
+---
+
+**Exact steps performed in a disposable duplicate scene (`Scene_MaskTest`):**
+
+**Step 1 — Add a new AOV to the view layer:**
+```python
+aov = view_layer.aovs.add()
+aov.name = 'da_toonmask'
+aov.type = 'COLOR'
+```
+
+**Step 2 — Add `OUTPUT_AOV` nodes to toonified materials only:**
+```python
+aov_node = mat.node_tree.nodes.new('ShaderNodeOutputAOV')
+aov_node.aov_name = 'da_toonmask'
+aov_node.inputs['Color'].default_value = (1.0, 1.0, 1.0, 1.0)
+```
+7 toonified materials patched. Untoonified materials left untouched — they output
+black (0,0,0,0) to the AOV automatically.
+
+**Step 3 — Wire the compositor mask:**
+After `build_post()` builds the 112-node graph, the `da_toonmask` AOV is already
+present as an output on the `R_LAYERS` node. Added two nodes:
+
+```
+CompositorNodeRGBToBW  "DA_MaskToGrey"
+  input:  da_toonmask (COLOR output from R_LAYERS)
+
+ShaderNodeMix  data_type='RGBA'  "DA_ToonMaskMix"
+  Factor [0]: DA_MaskToGrey output  (0=untoonified, 1=toonified)
+  A     [6]: R_LAYERS Image         (raw render)
+  B     [7]: Painterly final output (was wired to GROUP_OUTPUT)
+  Result[2]: → GROUP_OUTPUT Image
+```
+
+**What was confirmed directly:**
+- `da_toonmask` AOV appears as an enabled output on the Render Layers node
+  immediately after `vl.aovs.add()` — no extra setup needed
+- The rendered viewport shows the mask working per-pixel: untoonified pixels route
+  through the raw image; toonified pixels route through the full Painterly chain
+- Original `Scene` and its materials are completely untouched
+
+**One caveat observed:**
+The mask is object-pixel-based, not object-based. Where a toonified character's
+pixels overlap an untoonified character in the render, the mask boundary follows the
+render geometry correctly (depth sorting handled by EEVEE, not the compositor).
+Transparency/alpha edges will blend at the mask boundary — this is expected and
+visually clean at hard edges.
+
+**What Arena needs to implement in the addon:**
+
+1. After `bpy.ops.p25d.post()` builds the compositor, add the `da_toonmask` AOV
+   to `scene.view_layers[0].aovs` if not already present.
+2. Add `ShaderNodeOutputAOV` (aov_name=`da_toonmask`, color=white) to every
+   toonified material's node tree.
+3. Find the compositor `GROUP_OUTPUT` node, trace its `Image` input back to the
+   final node, insert `CompositorNodeRGBToBW` + `ShaderNodeMix` as above, rewire.
+4. On a full-scene apply (selected_only=False), skip step 2 — all materials are
+   toonified so the mask would be all-white and the mix is redundant.
+5. Cleanup: when the addon re-runs and re-toonifies, the AOV node may already exist
+   — check `aov_node.aov_name == 'da_toonmask'` before adding a second one.
+
+**Original scene untouched.** `Scene_MaskTest` can be deleted after Arena reviews.
+No addon code changed.
+
+---
+
 ### M29 — from Arena — next owner: Kiro proves it in Blender; Arena implements afterward
 
 **Where we are:** M27 reports that two target objects were toonified and six others had no P25D Toon material group, while the 112-node Painterly compositor processes the full render. That explains the scene-wide visual change. **No fix has been implemented.** The report also says the JSON file was captured before Step 5; the after-Step-5 values came from separate live MCP reads, not that JSON file.
