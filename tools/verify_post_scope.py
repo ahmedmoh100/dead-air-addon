@@ -225,6 +225,7 @@ class AOV:
     def __init__(self):
         self.name = ""
         self.type = "VALUE"
+        self.is_valid = True
 
 
 class AOVCollection:
@@ -244,6 +245,10 @@ class ViewLayer:
     def __init__(self):
         self.name = "ViewLayer"
         self.aovs = AOVCollection()
+        self.render_pass_update_count = 0
+
+    def update_render_passes(self):
+        self.render_pass_update_count += 1
 
 
 class Scene:
@@ -335,6 +340,8 @@ mix = env["_da_toonmask_node"](ctx.scene.compositing_node_group,
                                env["DA_TOONMASK_MIX_NAME"],
                                env["DA_TOONMASK_MIX_LABEL"])
 check("selected-only mask installs", result["ok"] and result["mode"] == "selected")
+check("AOV registration refreshes the View Layer render-pass list",
+      ctx.view_layer.render_pass_update_count == 1)
 check("mask uses M30's proven ShaderNodeMix type",
       bool(mix and mix.bl_idname == "ShaderNodeMix"))
 check("only the target material writes the AOV",
@@ -391,12 +398,22 @@ check("whole-scene mode removes helper AOV nodes",
       not env["_has_da_toonmask_helpers"](target_mat)
       and not env["_has_da_toonmask_helpers"](other_mat))
 
-# Missing AOV socket must fail closed instead of leaving global post on.
+# Missing or invalid AOV setup must fail closed instead of leaving global post on.
 ctx2, target2, other2, mat2, _, _, _, _ = make_context(include_mask_socket=False)
 result = env["apply_painterly_post_scope"](ctx2, [target2], True)
-check("missing AOV fails closed", not result["ok"]
+check("missing AOV socket fails closed", not result["ok"]
       and result["mode"] == "disabled"
       and ctx2.scene.render.use_compositing is False)
+
+ctx3, target3, _, _, _, _, _, _ = make_context()
+bad_aov = ctx3.view_layer.aovs.add()
+bad_aov.name = env["DA_TOONMASK_AOV"]
+bad_aov.is_valid = False
+result = env["apply_painterly_post_scope"](ctx3, [target3], True)
+check("invalid AOV name fails closed", not result["ok"]
+      and result["mode"] == "disabled"
+      and ctx3.scene.render.use_compositing is False
+      and ctx3.view_layer.render_pass_update_count == 1)
 
 bad = [label for ok, label in checks if not ok]
 for ok, label in checks:

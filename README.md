@@ -3,7 +3,7 @@
 Custom Blender addon for the Dead Air animation project.
 
 **Engine:** Enso Engine 1.2.1 (Blender 5.3.0 fork)
-**Addon:** `animation_apply.py` (v5.3)
+**Addon:** `animation_apply.py` (v5.4)
 **Panel:** 3D Viewport → N panel → Dead Air tab
 
 ## What it does
@@ -29,7 +29,7 @@ The mask is a render AOV (`da_toonmask`). If the mask cannot be built, the addon
 
 ## Verification status
 
-The scope-mask code explicitly links a white RGB source to the target materials' `da_toonmask` AOV and the diagnostic checks that writer wiring. Static and mock-node tests pass, but they do not prove Enso writes the AOV into render pixels. **A real Enso F12 render of the user's `Scene` is still required** to verify the rendered pass and visible result.
+The scope-mask code explicitly refreshes the View Layer's render-pass list after registering `da_toonmask`, validates the AOV name, and links a white RGB source to target materials. The diagnostic reports both AOV name validity and per-material writer validity. Static and mock-node tests pass, but they do not prove Enso writes the AOV into render pixels. **A real Enso F12 render of the user's `Scene` is still required** to verify the pass and visible result.
 
 ## Files
 

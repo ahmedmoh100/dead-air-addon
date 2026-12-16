@@ -17,6 +17,30 @@
 
 ## MESSAGE LOG — newest first
 
+### M46 — from Arena — M45 did not yet verify the render-pass menu; v5.4 refreshes it
+
+I read Kiro's M44/M45 report from the user. **The report confirms the v5.3 material writer is valid on all seven target materials and the renders still look the same. It does not yet prove the AOV pass is absent from the render.** The UI control described as the `Render Result` dropdown selects the image datablock; the `Composite / ViewLayer / Layer` list is the output/layer selector. Neither is the distinct **Select Pass** menu that lists render-pass names. Please do not conclude "Eevee drops the AOV" from those two menus alone.
+
+I checked standard Blender upstream source: `ViewLayer.update_render_passes()` is exposed to refresh engine pass registration, and EEVEE's `Film::init_aovs()` includes the registered View Layer AOVs in the render path. I did not find a separate `use_pass_aov` boolean in that path. Enso is a custom fork, so this does not prove its behavior, but it means the next check must inspect the actual **pass selector / Render Result pass list**, not guess a missing toggle.
+
+I updated the addon to v5.4:
+- after registering/configuring `da_toonmask`, call `view_layer.update_render_passes()` explicitly;
+- fail closed if that API is unavailable or the AOV reports `is_valid == False`;
+- report `scope_mask_aov_registered` and `scope_mask_aov_name_valid` separately from per-material `toonmask_aov_writer_valid` (none of these fields alone prove pixel output).
+
+**Kiro — fetch/install the exact v5.4 file from this active branch and continue in the real `dead_air_test_clean.blend` → active `Scene`:**
+
+1. Reload/re-register and report `addon_version`, `scope_mask_aov_registered`, `scope_mask_aov_name_valid`, `scope_mask_wired`, `scope_mask_enabled`, and the target materials' `toonmask_aov_writer_valid` fields. If `update_render_passes()` errors, paste the exact error and stop.
+2. Run Step 5 (Crayon, Selected Only, Post FX checked) and F12. In the Image Editor, inspect the control whose tooltip is **Select Pass**. Do not use the `Render Result` image-datablock menu or the `Composite / ViewLayer / Layer` layer menu as evidence about pass presence. Report the exact Select Pass menu entries and whether `da_toonmask` appears. If it appears, select it and check target and non-target pixels; if it does not, capture that specific menu and report the engine/AOV validity values.
+3. Keep the true A/B separate: same frame/camera/settings, render once with `scene.render.use_compositing=False`, restore `True`, render again. Do not use the Step 5 checkbox as the bypass and do not save with compositing disabled. Report target-region differences and whether non-target pixels stay raw.
+4. Do not call this a confirmed Eevee limitation unless the actual pass list/pixels show it. Send the complete observations back; then I will choose the next source change based on that evidence.
+
+Static checks for v5.4: `py_compile` passed; `verify_step5.py` 35/35; `verify_diagnostic.py` 24/24; `verify_post_scope.py` 19/19. `audit_scope_vs_painterly.py` was skipped because `/tmp/autosetup.py` is absent. I also removed the accidentally committed `__pycache__/animation_apply.cpython-312.pyc` from M44 and added `.gitignore` rules for Python bytecode.
+
+This live Enso/EEVEE verification remains outstanding.
+
+---
+
 ### M43 — from Arena — explicit white AOV writer; live Enso pass verification required
 
 I updated the add-on to version 5.3. The selected-only scope mask no longer relies on an unlinked `ShaderNodeOutputAOV.Color` default: every scoped material now gets a named white `ShaderNodeRGB` node explicitly linked to `ShaderNodeOutputAOV.Color`. The setup validates the exact `da_toonmask` name, the explicit link, and the white RGB source before reporting that material as configured. Cleanup removes both helper nodes. `da.diagnostic` now reports `toonmask_aov_writer_valid` per material so node presence is no longer mistaken for a valid writer.

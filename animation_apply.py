@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (5, 3),
+    "version": (5, 4),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -997,7 +997,7 @@ def _da_toonmask_is_active(tree):
 
 
 def _ensure_da_toonmask_aov(view_layer):
-    """Register the color AOV used to identify this run's toonified materials."""
+    """Register and explicitly refresh the color AOV used by the scope mask."""
     try:
         aovs = view_layer.aovs
         aov = next((item for item in aovs if item.name == DA_TOONMASK_AOV), None)
@@ -1006,6 +1006,16 @@ def _ensure_da_toonmask_aov(view_layer):
             aov.name = DA_TOONMASK_AOV
         if aov.type != 'COLOR':
             aov.type = 'COLOR'
+
+        # Enso is based on a custom Blender build. Explicitly ask its render
+        # engine to rebuild the View Layer pass list after registering the AOV
+        # instead of assuming a property-update callback refreshed it.
+        refresh_passes = getattr(view_layer, 'update_render_passes', None)
+        if not callable(refresh_passes):
+            raise RuntimeError("View Layer has no update_render_passes() API")
+        refresh_passes()
+        if getattr(aov, 'is_valid', True) is False:
+            raise RuntimeError(f"{DA_TOONMASK_AOV} is invalid or conflicts with another pass")
         return True, ""
     except Exception as e:
         return False, str(e)
@@ -1949,6 +1959,12 @@ def _collect_diagnostic(context):
     }
 
     ng = getattr(sc, 'compositing_node_group', None)
+    view_layer = getattr(context, 'view_layer', None)
+    scope_aov = next((item for item in getattr(view_layer, 'aovs', ())
+                      if getattr(item, 'name', '') == DA_TOONMASK_AOV), None)
+    scope_aov_registered = scope_aov is not None
+    scope_aov_name_valid = (bool(getattr(scope_aov, 'is_valid', False))
+                            if scope_aov is not None else False)
     scope_mask_objects = [
         obj.name for obj in sc.objects
         if obj.type == 'MESH' and any(
@@ -1966,6 +1982,8 @@ def _collect_diagnostic(context):
         'scope_mask_wired': mask_wired,
         'scope_mask_enabled': mask_wired and use_compositing,
         'scope_mask_aov': DA_TOONMASK_AOV if scope_mask_objects else None,
+        'scope_mask_aov_registered': scope_aov_registered,
+        'scope_mask_aov_name_valid': scope_aov_name_valid,
         'scope_mask_objects': scope_mask_objects,
         'engine': getattr(sc.render, 'engine', None),
         'render_percent': getattr(sc.render, 'resolution_percentage', None),
