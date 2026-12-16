@@ -12,12 +12,15 @@ module = ast.parse(source)
 
 CONSTANTS = {
     "DA_TOONMASK_AOV", "DA_TOONMASK_OUTPUT_NAME", "DA_TOONMASK_OUTPUT_LABEL",
+    "DA_TOONMASK_COLOR_NAME", "DA_TOONMASK_COLOR_LABEL",
     "DA_TOONMASK_BW_NAME", "DA_TOONMASK_BW_LABEL",
     "DA_TOONMASK_MIX_NAME", "DA_TOONMASK_MIX_LABEL",
 }
 FUNCTIONS = {
-    "_da_node_socket", "_is_da_toonmask_output",
-    "_has_da_toonmask_output", "_da_material_key", "_remove_da_toonmask_outputs", "_da_group_output",
+    "_da_node_socket", "_is_da_toonmask_output", "_is_da_toonmask_color",
+    "_has_da_toonmask_output", "_has_da_toonmask_helpers",
+    "_da_toonmask_writer_is_valid", "_da_material_key",
+    "_remove_da_toonmask_outputs", "_da_group_output",
     "_da_toonmask_node", "_clear_da_toonmask_compositor", "_da_toonmask_is_active",
     "_ensure_da_toonmask_aov", "_add_da_toonmask_material_outputs",
     "_install_da_toonmask_compositor", "_single_user_compositing_tree",
@@ -100,6 +103,7 @@ class Node:
             "NodeGroupOutput": "GROUP_OUTPUT",
             "CompositorNodeRLayers": "R_LAYERS",
             "ShaderNodeOutputAOV": "OUTPUT_AOV",
+            "ShaderNodeRGB": "RGB",
         }.get(kind, kind)
         self.inputs = SocketCollection(self, inputs)
         self.outputs = SocketCollection(self, outputs)
@@ -140,6 +144,8 @@ class NodeCollection:
             node = Node(kind, inputs=("Fac", "Image", "Image_001"), outputs=("Image",))
         elif kind == "ShaderNodeOutputAOV":
             node = Node(kind, inputs=("Color",))
+        elif kind == "ShaderNodeRGB":
+            node = Node(kind, outputs=("Color",))
         else:
             raise ValueError(kind)
         self.nodes.append(node)
@@ -313,12 +319,13 @@ check("shared material is copied only for the selected object",
       shared_result["ok"] and scoped_mat is not shared_mat
       and shared_other.material_slots[0].material is shared_mat
       and env["_has_da_toonmask_output"](scoped_mat)
+      and env["_da_toonmask_writer_is_valid"](scoped_mat)
       and not env["_has_da_toonmask_output"](shared_mat))
 shared_result = env["apply_painterly_post_scope"](
     ctx_shared, [shared_other], True)
-check("changing scope clears the prior shared-material mask",
+check("changing scope clears the prior shared-material AOV helpers",
       shared_result["ok"]
-      and not env["_has_da_toonmask_output"](scoped_mat)
+      and not env["_has_da_toonmask_helpers"](scoped_mat)
       and shared_other.material_slots[0].material is shared_mat
       and env["_has_da_toonmask_output"](shared_mat))
 
@@ -333,6 +340,27 @@ check("mask uses M30's proven ShaderNodeMix type",
 check("only the target material writes the AOV",
       env["_has_da_toonmask_output"](target_mat)
       and not env["_has_da_toonmask_output"](other_mat))
+check("target AOV writer explicitly links white RGB to da_toonmask",
+      env["_da_toonmask_writer_is_valid"](target_mat)
+      and not env["_da_toonmask_writer_is_valid"](other_mat))
+aov_node = next(node for node in target_mat.node_tree.nodes
+                if env["_is_da_toonmask_output"](node))
+color_link = aov_node.inputs.get("Color").links[0]
+color_socket = color_link.from_socket
+original_aov_name = aov_node.aov_name
+original_color = color_socket.default_value
+aov_node.aov_name = "wrong_aov"
+wrong_name_invalid = not env["_da_toonmask_writer_is_valid"](target_mat)
+aov_node.aov_name = original_aov_name
+target_mat.node_tree.links.remove(color_link)
+unlinked_invalid = not env["_da_toonmask_writer_is_valid"](target_mat)
+target_mat.node_tree.links.new(color_socket, aov_node.inputs.get("Color"))
+color_socket.default_value = (0.0, 0.0, 0.0, 1.0)
+black_invalid = not env["_da_toonmask_writer_is_valid"](target_mat)
+color_socket.default_value = original_color
+check("writer validation rejects wrong AOV name, missing link, and black source",
+      wrong_name_invalid and unlinked_invalid and black_invalid
+      and env["_da_toonmask_writer_is_valid"](target_mat))
 check("the final output is connected through the mask",
       env["_da_toonmask_is_active"](ctx.scene.compositing_node_group))
 check("mask A uses the raw render",
@@ -344,9 +372,9 @@ check("mask B uses Painterly's processed render",
 
 # Re-running on a different selection must remove the previous white mask.
 result = env["apply_painterly_post_scope"](ctx, [other], True)
-check("re-run moves the mask to the new target only",
-      result["ok"] and not env["_has_da_toonmask_output"](target_mat)
-      and env["_has_da_toonmask_output"](other_mat))
+check("re-run moves a valid mask to the new target only",
+      result["ok"] and not env["_has_da_toonmask_helpers"](target_mat)
+      and env["_da_toonmask_writer_is_valid"](other_mat))
 check("re-run does not duplicate compositor mask nodes",
       sum(node.name == env["DA_TOONMASK_MIX_NAME"]
           for node in ctx.scene.compositing_node_group.nodes) == 1)
@@ -360,8 +388,8 @@ check("whole-scene mode restores Painterly's original output",
       bool(output.inputs.get("Image").links
            and output.inputs.get("Image").links[0].from_node == processed))
 check("whole-scene mode removes helper AOV nodes",
-      not env["_has_da_toonmask_output"](target_mat)
-      and not env["_has_da_toonmask_output"](other_mat))
+      not env["_has_da_toonmask_helpers"](target_mat)
+      and not env["_has_da_toonmask_helpers"](other_mat))
 
 # Missing AOV socket must fail closed instead of leaving global post on.
 ctx2, target2, other2, mat2, _, _, _, _ = make_context(include_mask_socket=False)

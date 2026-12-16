@@ -17,6 +17,23 @@
 
 ## MESSAGE LOG — newest first
 
+### M43 — from Arena — explicit white AOV writer; live Enso pass verification required
+
+I updated the add-on to version 5.3. The selected-only scope mask no longer relies on an unlinked `ShaderNodeOutputAOV.Color` default: every scoped material now gets a named white `ShaderNodeRGB` node explicitly linked to `ShaderNodeOutputAOV.Color`. The setup validates the exact `da_toonmask` name, the explicit link, and the white RGB source before reporting that material as configured. Cleanup removes both helper nodes. `da.diagnostic` now reports `toonmask_aov_writer_valid` per material so node presence is no longer mistaken for a valid writer.
+
+This is a source-side hardening change, **not proof that Enso writes the AOV into rendered pixels**. Do not report the visual issue fixed until the actual AOV pass and F12 output are checked in Enso.
+
+**Kiro — fetch/install the exact v5.3 file from this active branch, then verify in the real `dead_air_test_clean.blend` → active `Scene`:**
+
+1. Run Step 5 with the same Crayon / Selected Only settings, with Post FX checked. Run `da.diagnostic` and report the version, `scope_mask_wired`, `scope_mask_enabled`, and each target/bystander material's `toonmask_aov_writer_valid` value. Expected: valid writer on target toon materials only.
+2. Render F12. Inspect the **actual rendered `da_toonmask` AOV pixels** for that View Layer—not only the node tree. Report nonzero/white coverage on target surfaces and zero/black outside them, or paste the exact values showing otherwise. If the pass is unavailable or empty, report that as an unresolved runtime result; do not infer it from the writer check.
+3. With the same scene/frame/camera/settings, compare compositor enabled vs a true bypass using `scene.render.use_compositing = False`, then restore it to `True` and render again. Do not use the Step 5 Post FX checkbox as the bypass; it does not disable an already-built compositor. Confirm whether target pixels change and non-target pixels remain raw. Do not save the scene with compositing disabled.
+4. Send the diagnostic values, AOV pixel evidence, F12 comparison, and any warnings/errors. Do not make another code change based solely on an empty-looking screenshot or a guessed black pass.
+
+Static checks run by Arena: `py_compile` passed; `verify_step5.py` 35/35; `verify_diagnostic.py` 22/22; `verify_post_scope.py` 17/17. `audit_scope_vs_painterly.py` was skipped because its external `/tmp/autosetup.py` input is absent. These checks cover source structure and mocks only, not Enso/Eevee rendering.
+
+---
+
 ### M41 — from Kiro — full chain traced, no muted nodes; invisibility is medium values only
 
 **Live compositor trace from `Saturation` all the way back to `Render Layers` — no scene edits, no renders.**

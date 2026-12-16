@@ -33,13 +33,14 @@ chk("button in the panel", 'layout.operator("da.diagnostic"' in src)
 # the report must actually contain the fields that have been the source of bugs
 for field in ("addon_version", "blender_version", "scene_p25d",
               "stroke_strength", "use_compositing", "scope_mask_enabled",
-              "scope_mask_wired", "toonmask_aov", "toonified", "use_override", "p25d_skip",
+              "scope_mask_wired", "toonmask_aov", "toonmask_aov_writer_valid",
+              "toonified", "use_override", "p25d_skip",
               "only_selected"):
     chk(f"report includes '{field}'", f"'{field}'" in src)
 
 # version stamp so we can tell builds apart
 m = ast.literal_eval(ast.unparse(tree.body[0].value)) if False else None
-chk("bl_info version bumped to 5.2", '"version": (5, 2)' in src)
+chk("bl_info version bumped to 5.3", '"version": (5, 3)' in src)
 
 w = max(len(n) for _, n in res)
 bad = 0

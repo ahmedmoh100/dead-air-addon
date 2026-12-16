@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (5, 2),
+    "version": (5, 3),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -803,6 +803,8 @@ def release_pins(objects):
 DA_TOONMASK_AOV = "da_toonmask"
 DA_TOONMASK_OUTPUT_NAME = "DA_ToonMask_Output"
 DA_TOONMASK_OUTPUT_LABEL = "Dead Air Toon Mask Output"
+DA_TOONMASK_COLOR_NAME = "DA_ToonMask_White"
+DA_TOONMASK_COLOR_LABEL = "Dead Air Toon Mask White"
 DA_TOONMASK_BW_NAME = "DA_ToonMaskToBW"
 DA_TOONMASK_BW_LABEL = "Dead Air Toon Mask To BW"
 DA_TOONMASK_MIX_NAME = "DA_ToonMaskMix"
@@ -840,6 +842,45 @@ def _has_da_toonmask_output(mat):
         return False
 
 
+def _is_da_toonmask_color(node):
+    return (getattr(node, 'bl_idname', '') == 'ShaderNodeRGB'
+            and (getattr(node, 'name', '') == DA_TOONMASK_COLOR_NAME
+                 or getattr(node, 'label', '') == DA_TOONMASK_COLOR_LABEL))
+
+
+def _has_da_toonmask_helpers(mat):
+    try:
+        return bool(mat and mat.node_tree and any(
+            _is_da_toonmask_output(node) or _is_da_toonmask_color(node)
+            for node in mat.node_tree.nodes))
+    except Exception:
+        return False
+
+
+def _da_toonmask_writer_is_valid(mat):
+    """Check the material AOV name and explicit white RGB -> AOV Color link."""
+    try:
+        if not mat or not mat.node_tree:
+            return False
+        output = next((node for node in mat.node_tree.nodes
+                       if _is_da_toonmask_output(node)), None)
+        if output is None or getattr(output, 'aov_name', '') != DA_TOONMASK_AOV:
+            return False
+        color_input = output.inputs.get('Color')
+        links = list(getattr(color_input, 'links', ())) if color_input else []
+        if len(links) != 1:
+            return False
+        source = links[0].from_node
+        if not _is_da_toonmask_color(source):
+            return False
+        color_output = links[0].from_socket
+        value = tuple(float(component) for component in color_output.default_value)
+        return len(value) >= 3 and all(abs(component - 1.0) <= 1e-6
+                                       for component in value[:3])
+    except Exception:
+        return False
+
+
 def _da_material_key(mat):
     try:
         return mat.as_pointer()
@@ -853,7 +894,7 @@ def _remove_da_toonmask_outputs(scene):
     for obj in getattr(scene, 'objects', ()):
         for slot in getattr(obj, 'material_slots', ()):
             mat = getattr(slot, 'material', None)
-            if _has_da_toonmask_output(mat):
+            if _has_da_toonmask_helpers(mat):
                 slots_by_material.setdefault(_da_material_key(mat), (mat, []))[1].append(slot)
 
     removed = 0
@@ -877,7 +918,7 @@ def _remove_da_toonmask_outputs(scene):
         if not tree:
             continue
         for node in list(tree.nodes):
-            if not _is_da_toonmask_output(node):
+            if not (_is_da_toonmask_output(node) or _is_da_toonmask_color(node)):
                 continue
             try:
                 tree.nodes.remove(node)
@@ -1002,25 +1043,41 @@ def _add_da_toonmask_material_outputs(objects):
                 failures.append(f"{getattr(original_mat, 'name', '?')}: could not isolate shared material: {e}")
                 continue
 
-        node = None
+        created = []
         try:
+            # Do not rely on an unlinked Output AOV socket's default value.
+            # An explicit RGB source makes the intended white mask visible in
+            # the material graph and gives diagnostics a verifiable writer link.
+            white = mat.node_tree.nodes.new('ShaderNodeRGB')
+            created.append(white)
+            white.name = DA_TOONMASK_COLOR_NAME
+            white.label = DA_TOONMASK_COLOR_LABEL
+            color_output = white.outputs.get('Color')
+            if color_output is None:
+                raise RuntimeError("RGB mask source has no Color output")
+            color_output.default_value = (1.0, 1.0, 1.0, 1.0)
+
             node = mat.node_tree.nodes.new('ShaderNodeOutputAOV')
+            created.append(node)
             node.name = DA_TOONMASK_OUTPUT_NAME
             node.label = DA_TOONMASK_OUTPUT_LABEL
             node.aov_name = DA_TOONMASK_AOV
-            color = node.inputs.get('Color')
-            if color is None:
+            color_input = node.inputs.get('Color')
+            if color_input is None:
                 raise RuntimeError("Output AOV has no Color input")
-            color.default_value = (1.0, 1.0, 1.0, 1.0)
+            mat.node_tree.links.new(color_output, color_input)
+            if not _da_toonmask_writer_is_valid(mat):
+                raise RuntimeError("scope AOV writer did not validate as linked white")
+
             material_count += 1
             for obj_name, material_keys in object_materials.items():
                 if key in material_keys and obj_name not in object_names:
                     object_names.append(obj_name)
         except Exception as e:
             failures.append(f"{mat.name}: {e}")
-            if node is not None:
+            for helper in reversed(created):
                 try:
-                    mat.node_tree.nodes.remove(node)
+                    mat.node_tree.nodes.remove(helper)
                 except Exception:
                     pass
     return material_count, object_names, failures
@@ -1929,6 +1986,7 @@ def _collect_diagnostic(context):
                 'users': m.users,
                 'toonified': _has_toon_group(m),
                 'toonmask_aov': _has_da_toonmask_output(m),
+                'toonmask_aov_writer_valid': _da_toonmask_writer_is_valid(m),
                 'nodes': len(m.node_tree.nodes) if m.node_tree else 0,
             })
         objs.append({
