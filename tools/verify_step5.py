@@ -38,6 +38,22 @@ if fn is None:
 
 code = ast.unparse(fn)
 
+# --- Step 3/4 Ensō color must reach Painterly's material input ------------
+wire_fn = next((n for n in tree.body
+                if isinstance(n, ast.FunctionDef)
+                and n.name == "_wire_enso_mix_to_painterly"), None)
+chk("Ensō-to-Painterly wiring helper exists", wire_fn is not None)
+if wire_fn is not None:
+    wire_code = ast.unparse(wire_fn)
+    chk("requires the complete ShadeInfo/CelBands/CelMix path",
+        all(name in wire_code for name in ("DA_ShadeInfo", "DA_CelBands", "DA_CelMix")))
+    chk("uses the RGBA Mix result socket [2]", "outputs[2]" in wire_code)
+    chk("connects the mix to Painterly Base Color",
+        "Base Color" in wire_code and "links.new" in wire_code)
+chk("Step 5 repairs both existing and newly toonified materials",
+    code.count("_wire_enso_mix_to_painterly(") == 2)
+chk("Step 5 reports the Ensō-to-Painterly link count", "enso_linked" in code)
+
 # --- scope acts in exactly one place -------------------------------------
 chk("objects come from get_target_meshes(context, scope)",
     "get_target_meshes(context, self.selected_only)" in code)

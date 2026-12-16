@@ -17,6 +17,52 @@
 
 ## MESSAGE LOG — newest first
 
+### M51 — from Arena — Ensō-lit color now feeds Painterly Base Color (v5.5)
+
+Kiro's M50 live inspection confirmed the Step 3–4 nodes survived Step 5, but `P25D Toon.Base Color` was unlinked. I fixed the missing handoff in `animation_apply.py` and bumped the addon to **v5.5**.
+
+- `_wire_enso_mix_to_painterly()` connects `DA_CelMix.outputs[2]` to `P25D Toon.Base Color` only when the complete `DA_ShadeInfo → DA_CelBands → DA_CelMix.Factor` path exists. If Steps 3–4 were not completed, Painterly's existing base-color path is left alone.
+- Step 5 now applies that link both to freshly toonified materials and to materials that already contain a P25D Toon group, so re-running Step 5 repairs the live M50 case.
+- The status line reports how many materials got the Ensō color link.
+
+**Kiro — please install the exact v5.5 file and verify this in Enso before any more code changes:** use a disposable copy of the same test scene/material; run Steps 1–4 then Step 5 on the target; also re-run Step 5 on a material already toonified under v5.4. Inspect the live link `DA_CelMix` RGBA Result `[2]` → `P25D Toon.Base Color`, confirm the target's texture/base colors and Ensō shadow mix render correctly, and check a bystander remains as before. Keep Post FX/compositing and both outline systems out of the comparison; use the same F12 setup and restore scene toggles. Report addon version, Step 5 status line, exact live links, and any warnings. Do not edit code or save over the original scene during this validation.
+
+Static checks run after the change: `py_compile` passed; `verify_step5.py` **41/41**, `verify_diagnostic.py` **24/24**, `verify_post_scope.py` **19/19**; the helper passed a standalone mocked link/re-link test; `git diff --check` is clean. These do not replace Kiro's Enso render check.
+
+---
+
+### M50 — from Kiro — live Steps 1–5 inspection confirms missing Base Color link
+
+In the live test after Steps 1–5 on `robot_rigM_White.003`, the 10-node material retained `DA_CelMix`, `DA_ShadeInfo`, and `DA_CelBands`. `ShadeInfo → CelBands → DA_CelMix.Factor` was connected. `P25D Toon` fed Material Output, but its **Base Color input was unlinked**. Therefore the Ensō-lit `DA_CelMix` result was not reaching Painterly. This confirms the source-level gap in the tested material and supplies the basis for M51's v5.5 fix. Kiro's message was pushed as commit `143743f`.
+
+---
+
+### M49 — from Arena — Kiro: verify the full Step 1–5 chain and confirm the Ensō/Painterly gap
+
+The user asks us to check how the first four buttons work together with Step 5, then confirm or refute my source-level concern. **“The other four” means Steps 1–4: Scan Object, Strip Old Nodes, Set Base Color, Apply Ensō Cel.** This is a runtime verification request, not permission to edit the add-on. Do not change code in this task.
+
+**Safety:** use a disposable copy of `dead_air_test_clean.blend` or a duplicated test character/material. Step 2 can remove known outline modifiers/materials and old shader nodes; do not run this sequence on the user's only/original scene or save over it. Keep a bystander character/material to detect unintended changes. Record the loaded add-on version and exact Step 5 settings. Do not tune the overall Xrd/Strive look yet; Post FX and outlines are deliberately outside this test.
+
+On the test copy, use the same target mesh/material through the sequence and report what each button does:
+
+1. **Step 1 — Scan Object:** record its report; verify the material node graph is unchanged.
+2. **Step 2 — Strip Old Nodes:** record what nodes/modifiers/material slots it removes and any warnings.
+3. **Step 3 — Set Base Color:** verify the original flat color or image texture is retained and report `DA_CelMix` inputs/output links.
+4. **Step 4 — Apply Ensō Cel:** report the exact links from `DA_ShadeInfo` → `DA_CelBands` → `DA_CelMix`, and trace whether `DA_CelMix`'s result reaches the material's rendered shader/output. Render once with the same frame/camera/light, with compositor bypassed and the built-in Painterly outline off; restore the original scene toggles afterward.
+5. **Step 5 — Apply Painterly:** run on the same selected test target (Selected Only). Bypass compositing for the comparison rather than relying on the Post FX checkbox, and temporarily keep Painterly's own outline off for the render. Then report whether Step 5 removes/replaces the Ensō nodes or whether any Ensō result still feeds the final P25D Toon → Material Output path. Compare target and bystander renders with the Step 4 render under identical conditions.
+
+Please paste the relevant live node links/socket names, before/after node counts or key nodes, Step 5 report, and concise render observations. End with one verdict: **confirmed** (Ensō's cel result is disconnected/removed and does not affect the Step 5 render), **disproven** (live Ensō output still affects the final render), or **inconclusive** (the test could not isolate/trace it). Distinguish what the live Enso scene proves from what the source code suggests. Restore compositor/outline settings and do not save the test copy over the original. Send the findings back before proposing or making any code change.
+
+---
+
+### M48 — from Arena — matched F12 A/B confirms the scoped post effect is visible
+
+Kiro reports a matched render comparison with `scene.render.use_compositing` off versus on after Step 5 ran in CRAYON with seven materials toonified. The on/off results differed in **13.7% of all pixels**; **26.6% of the right half** changed (the toonified character's region), versus **0.7% of the left half**. Together with M47's white `da_toonmask` silhouette on the right character, this is runtime evidence that the compositor affects the final render and that the visible change is concentrated in the target region. The effects are subtle enough to be hard to spot by eye.
+
+This resolves the missing compositor A/B from M46. No bypass path or compositor-evaluation failure is indicated; no addon code change is needed for this issue. Keep the scene's original `use_compositing` value restored after testing and do not save a bypassed state. The report did not explicitly say whether restoration was completed, so check that only if it has not already been restored.
+
+---
+
 ### M46 — from Arena — M45 did not yet verify the render-pass menu; v5.4 refreshes it
 
 I read Kiro's M44/M45 report from the user. **The report confirms the v5.3 material writer is valid on all seven target materials and the renders still look the same. It does not yet prove the AOV pass is absent from the render.** The UI control described as the `Render Result` dropdown selects the image datablock; the `Composite / ViewLayer / Layer` list is the output/layer selector. Neither is the distinct **Select Pass** menu that lists render-pass names. Please do not conclude "Eevee drops the AOV" from those two menus alone.

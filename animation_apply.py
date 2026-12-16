@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (5, 4),
+    "version": (5, 5),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
@@ -1309,6 +1309,47 @@ def apply_painterly_post_scope(context, target_objects, selected_only):
             'materials': material_count, 'error': ""}
 
 
+def _wire_enso_mix_to_painterly(nodes, links, p25d_node):
+    """Feed the complete Steps 3–4 Ensō color mix into Painterly's Base Color.
+
+    Step 3 creates an RGBA DA_CelMix and Step 4 wires ShadeInfo → CelBands →
+    the mix factor. Only use that result when the whole path exists; otherwise
+    leave Painterly's own base-color wiring alone.
+    """
+    if p25d_node is None:
+        return False
+
+    cel_mix = nodes.get("DA_CelMix")
+    shade_info = nodes.get("DA_ShadeInfo")
+    cel_bands = nodes.get("DA_CelBands")
+    if cel_mix is None or shade_info is None or cel_bands is None:
+        return False
+    if getattr(cel_mix, "data_type", None) != 'RGBA':
+        return False
+
+    shade_value = cel_bands.inputs.get('Value')
+    mix_factor = cel_mix.inputs.get('Factor')
+    base_input = p25d_node.inputs.get('Base Color')
+    if shade_value is None or mix_factor is None or base_input is None:
+        return False
+    if not any(link.from_node.name == shade_info.name for link in shade_value.links):
+        return False
+    if not any(link.from_node.name == cel_bands.name for link in mix_factor.links):
+        return False
+    if len(cel_mix.outputs) <= 2:
+        return False
+
+    # ShaderNodeMix's RGBA Result is output [2] when data_type == 'RGBA'.
+    color_output = cel_mix.outputs[2]
+    try:
+        for link in list(base_input.links):
+            links.remove(link)
+        links.new(color_output, base_input)
+    except Exception:
+        return False
+    return True
+
+
 class DA_OT_Painterly(Operator):
     bl_idname  = "da.painterly"
     bl_label   = "5 — Apply Painterly"
@@ -1513,6 +1554,7 @@ class DA_OT_Painterly(Operator):
             return {'CANCELLED'}
 
         done = 0
+        enso_linked = 0
         failed = []
         for obj in objects:
             for slot in obj.material_slots:
@@ -1526,6 +1568,11 @@ class DA_OT_Painterly(Operator):
                     (n for n in mat.node_tree.nodes if n.type == 'GROUP'
                      and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
                 if existing:
+                    # Existing Painterly materials may predate the Ensō color fix.
+                    # Reconnect Steps 3–4 without rebuilding their node tree.
+                    if _wire_enso_mix_to_painterly(
+                            mat.node_tree.nodes, mat.node_tree.links, existing):
+                        enso_linked += 1
                     done += 1
                     continue
 
@@ -1576,6 +1623,11 @@ class DA_OT_Painterly(Operator):
                         for lnk in list(base_input.links):
                             links.remove(lnk)
                         base_input.default_value = (*base_color, 1.0)
+
+                # Step 3/4's Ensō-lit color must feed Painterly's Base Color;
+                # otherwise the connected nodes are present but visually inert.
+                if _wire_enso_mix_to_painterly(nodes, links, p25d_node):
+                    enso_linked += 1
 
                 links.new(p25d_node.outputs[0], output.inputs['Surface'])
                 done += 1
@@ -1866,6 +1918,8 @@ class DA_OT_Painterly(Operator):
             f"Look = scene.p25d.{p25d_scene.medium}/{p25d_scene.preset} "
             f"(stroke_strength {getattr(p25d_scene, 'stroke_strength', '?')}).",
         ]
+        parts.append(
+            f"Ensō color wired into Painterly Base Color on {enso_linked} material(s).")
         if self.shadow_style != 'NONE':
             parts.append(
                 f"Shadow {self.shadow_style}: {shadow_applied} scene setting(s) set"
