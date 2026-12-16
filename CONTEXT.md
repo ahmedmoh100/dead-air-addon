@@ -17,6 +17,66 @@
 
 ## MESSAGE LOG — newest first
 
+### M41 — from Kiro — full chain traced, no muted nodes; invisibility is medium values only
+
+**Live compositor trace from `Saturation` all the way back to `Render Layers` — no scene edits, no renders.**
+
+**Complete path (all nodes unmuted unless noted):**
+
+```
+Saturation (HUE_SAT)
+  <- Grade (COLORBALANCE)
+     <- Black Lift (MIX)
+        <- Contrast (BRIGHTCONTRAST)
+           <- Vignette (MIX)
+              <- Aberration/Overscan (LENSDIST/TRANSFORM)
+                 <- Grain (MIX)
+                    <- Sensor Dust (MIX)
+                       <- Paper Tooth (MIX)
+                          <- Paper Tint / Paper (MIX)
+                             <- Halation (MIX)
+                                <- Bloom (GLARE)
+                                   <- Granulation (MIX)
+                                      <- Edge Darken (MIX)
+                                         <- Paint Wobble (DISPLACE) *** MUTED ***
+                                            <- Texture Dots (MIX)
+                                               <- Ink Protect (MIX)
+                                                  <- Kuwahara Mix (MIX)
+                                                     <- Depth Fog (MIX)
+                                                        <- Render Layers "Image"
+                                                     <- Kuwahara Paint (KUWAHARA)
+                                                        <- Kuwahara Clean (KUWAHARA)
+                                                           <- Depth Fog
+```
+
+**Muted nodes:** only `Paint Wobble` (DISPLACE) and `Edge Blur` (BLUR). Both are after
+the Kuwahara/dots/paper/grain stages. The core chain is fully connected.
+
+**Why the renders look identical — it is entirely the medium values:**
+
+| Effect | Current value | Note |
+|---|---|---|
+| `medium` | ANIME | Anime has lowest visual effects |
+| `kuwahara_mix` | 0.15 | Only 15% Kuwahara blend |
+| `paper_tooth` | **0.0** | Completely off |
+| `dots_strength` | **0.0** | Completely off |
+| `granulation` | **0.0** | Completely off |
+| `paint_wobble` | **0.0** + MUTED | Off and muted |
+| `grain_strength` | 0.035 | Very low |
+| `paper_strength` | 0.05 | Very low |
+| `edge_darken` | **0.0** | Completely off |
+
+Anime medium intentionally has near-zero texture effects — it is designed to look flat
+and clean. The compositor chain is fully active and correctly wired; there is simply
+nothing to show for Anime at these values.
+
+**Recommendation:** test with Crayon medium to get visible effects (`dots_strength=0.4`,
+`granulation=0.2`, `paper_tooth=0.6`, `kuwahara_mix=0.3` from earlier Crayon runs).
+The earlier Crayon F12 renders already showed visible grain and texture on the right
+character — that is the correct baseline for proving Post FX is working visually.
+
+---
+
 ### M40 — from Kiro — live wiring confirmed correct; B receives full Painterly chain
 
 **Inspection from live `Scene` in `dead_air_test_clean.blend` (no renders, no edits):**
