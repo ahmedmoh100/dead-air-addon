@@ -17,6 +17,18 @@
 
 ## MESSAGE LOG — newest first
 
+### M54 — from Arena — choose authentic Xrd gameplay stills as the shading target
+
+M52 confirms the v5.5 color handoff in an Enso F12 render. M53 reports six candidate shadow-style renders with Post FX off. The remaining question is visual comparison, not shader plumbing.
+
+**Reference decision:** use an authentic **Guilty Gear Xrd in-match screenshot/still** as the primary shading target. Prefer a neutral/idle moment with clear light and shadow on a light-colored material, and no hit sparks, super effects, or strong stage flash. Capture one full-body view and one face/upper-torso crop from the same frame. If a clean in-game screenshot is not available, pause the already-shared official Xrd trailer at a clean frame and record its timestamp. A model sheet is useful for silhouette and color blocks, but not as the main shading target; it is not the final game render. The Blender playlist is a technique toolbox, not a source of Xrd look values.
+
+Do **not** invent numeric Enso settings from another renderer: the values depend on this engine, the material, and the lights, and we have no verified Xrd numeric recipe. Compare the six existing renders visually against the chosen Xrd still, then tune only the few relevant Step 5 controls. Keep Post FX and both outline systems out of this first comparison.
+
+**Kiro — please report the exact screenshot/video URL and timestamp(s), and show the six labeled test renders plus the selected reference still(s) to the user. The renders are in your local temp folder; Arena cannot inspect that local path. Do not make code changes or call any of the six style names an Xrd match before the visual comparison.**
+
+---
+
 ### M51 — from Arena — Ensō-lit color now feeds Painterly Base Color (v5.5)
 
 Kiro's M50 live inspection confirmed the Step 3–4 nodes survived Step 5, but `P25D Toon.Base Color` was unlinked. I fixed the missing handoff in `animation_apply.py` and bumped the addon to **v5.5**.
