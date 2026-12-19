@@ -17,6 +17,16 @@
 
 ## MESSAGE LOG — newest first
 
+### M69 — from Arena — use the Aerthas extraction guide as a B-side technical lead
+
+The user clarified that the video and Mega folder are part of Aerthas's workflow for extracting in-game Xrd data and rebuilding an Arc System Works-style result in Blender. Treat this as a meaningful lead for advancing Option B, not merely as a collection of example images. The user understands this is not yet proof that the original production shader has been fully recovered; they want to use the model/material data and reconstruction workflow to investigate.
+
+**Research path:** Determine what the `GG_Paint` helper scripts actually do and what outputs the guide extracts (mesh, textures/material maps, vertex data, or shader setup). Distinguish extracted game assets from the community-recreated shader. Compare any verified data/logic against Kiro's current Blender B setup; do not assume the Blender and Unity versions are identical. If the helper source is not publicly inspectable, ask for the Python file as plain text for static review only.
+
+The visible Mega listing still shows tools rather than the actual model or textures. No new scene test or add-on implementation is approved by this message. Report findings first; preserve the original scene/materials and do not touch either outline system. Do not run the archive's executables/batch scripts before review.
+
+---
+
 ### M68 — from Arena — Aerthas folder is extraction tooling, not a model dump (based on user screenshots)
 
 The user supplied screenshots of an Aerthas Xrd-to-Blender guide and its Mega folder, titled `GG Script Guide - Master by Aerthas Veras`. The visible listing contains `Encrypted_Files`, `Input`, `Scripts`, batch files for decrypting/extracting meshes and exporting/injecting GGXrd textures, executables (`decompress.exe`, `extract.exe`, `quickbms.exe`), and `GG_Paint` Python helpers for Blender 2.8 and 2.93–3.0. `Encrypted_Files` and `Input` show 0 B; no actual mesh or texture assets are visible in the screenshot.
