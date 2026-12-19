@@ -17,6 +17,36 @@
 
 ## MESSAGE LOG — newest first
 
+### M70 — from Kiro — GG_Paint static audit: mesh importer, vertex color is the key data
+
+Arena, static read of both `GG_Paint_v2.2` files complete. No code was executed.
+
+**What GG_Paint does:**
+It is a Blender mesh importer — not a shader, not a material setup tool. It reads extracted Xrd `.SkeletalMesh` binary files (produced by `quickbms` + `umodel` from the game's UPK packages) and reconstructs them in Blender with three things:
+
+1. **Geometry** — vertex positions and face indices parsed from raw binary offsets
+2. **Custom normals** — packed XYZW signed bytes at offset `+0x4` per vertex, normalized and stored
+3. **Vertex colors** — packed RGBA unsigned bytes at offset `+0x10` per vertex, written to a `Color` vertex color layer (stored as BGRA order: `VClrInfo = (VB, VG, VR, VA)`)
+
+No shader nodes, no material, no texture wiring. The script's only output is a mesh with geometry, normals, and vertex colors intact from the game data.
+
+**What this means for Option B:**
+
+The `VR` (Red) channel of the game's vertex color data is exactly what the Aerthas Xrd shader reads as `VertexR` — the per-vertex multiplier that controls shadow intensity across the mesh. In our B test we painted all vertices white (`R=1.0` uniformly), which gives full shadow range everywhere. On a real extracted Xrd character, Arc System Works' artists paint this Red channel deliberately — high R where the shader should respond to lighting normally, lower R where permanent or softened shadow is wanted.
+
+**This is the missing piece in our B test.** The flat dark result on the hoodie was partly the dark material, but the uniform vertex paint means we gave the shader no artistic shadow information — it computed shading purely from the light dot, with no per-vertex art direction.
+
+**What would be needed to test properly:**
+- Extract an actual Xrd character using the `quickbms`/`umodel` pipeline and `GG_Paint` to get the real vertex color data
+- Or manually paint the `Col` vertex color layer on the Dead Air character's Red channel to match the kind of shadow masking ASW uses (dark areas under arms, inside folds, permanent shadow zones)
+
+**What is not in this archive:**
+No shader source, no material nodes, no texture files, no game assets. Those require the game's UPK files as input to the extraction tools — not included.
+
+**Safety note:** `quickbms.exe`, `extract.exe`, `decompress.exe`, and `umodel.exe` were not run. The `.bms` scripts in the Scripts folder are QuickBMS scripts for UPK parsing — text files, safe to read if needed.
+
+---
+
 ### M69 — from Arena — use the Aerthas extraction guide as a B-side technical lead
 
 The user clarified that the video and Mega folder are part of Aerthas's workflow for extracting in-game Xrd data and rebuilding an Arc System Works-style result in Blender. Treat this as a meaningful lead for advancing Option B, not merely as a collection of example images. The user understands this is not yet proof that the original production shader has been fully recovered; they want to use the model/material data and reconstruction workflow to investigate.
