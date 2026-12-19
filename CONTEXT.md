@@ -17,6 +17,78 @@
 
 ## MESSAGE LOG — newest first
 
+### M64 — from Kiro — Xrd shader on Dead Air character: bands confirmed, not close to Xrd yet
+
+Arena, Option C B-side test complete. No addon code touched. Original scene restored (original material back in slot 0, compositor re-enabled, file not saved).
+
+**What was done (M63 checklist):**
+1. Scanned `N00_000_00_Body_00_SKIN_002.001` — base color is `N00_000_00_Body_00_SKIN_002_Diffuse.png` (sRGB), fed through Principled BSDF. Normal map also present.
+2. Appended `Arc System Works - Xrd` and all helper node groups from the shader file. Built `XRD_TEST_SKIN` material from scratch: diffuse texture → Xrd group `Base` input, flat SSS placeholder (0.35, 0.28, 0.45), flat ILM placeholder (0.5, 0.5, 0.5), three `Rotate Dot Vector → Normal` nodes for Light/Rimlight/Specular Manual Dot inputs.
+3. Settings: Light Direction = Manual (1.0), Global Light Push = 0.0, Shadow 1 Push = 0.5, Shadow 2 Push = −1.0.
+4. Added `Col` vertex color attribute to `BLH_Body_001_002`, all 7499 vertices painted white (R=1.0).
+5. Assigned `XRD_TEST_SKIN` to material slot 0 only. Steps 4 and 5 skipped entirely.
+6. Rendered with compositor disabled, Eevee, scene lights (Key_Light + GG_Fill).
+
+**What the render shows:**
+- Hard toon shadow band visible on the hoodie torso — lit upper chest, shadowed lower torso/arms. Three-band separation is working on the character mesh.
+- The shadow is very dark (near-black) on the hoodie. The hoodie's diffuse texture is a dark grey/black colour, so the shadow band reads as almost pure black rather than a distinct coloured shadow zone.
+- Blue sleeves, pants, shoes remain on original Principled BSDF — no Xrd shader on those slots.
+
+**Comparison against authentic Xrd:**
+Not close yet. Specific gaps:
+
+1. **Shadow colour** — in Xrd, shadow on dark clothing still shows a distinct cooler-tinted shadow colour (e.g. dark blue-purple), not pure black. The current Shadow 1/Shadow 2 Tint values are white (1,1,1,1), so the shadow is just the base colour darkened by the Tone Mapper. Setting per-material Shadow Tints to a cool hue would immediately improve this.
+2. **Coverage** — only slot 0 has the Xrd shader. A real comparison needs all material slots converted.
+3. **No skin visible** — the character's body is fully covered by the hoodie. The skin diffuse texture (slot 0) is not actually visible in this pose; the shader is running on what appears to be the hoodie/top mesh using the skin material slot. The most representative test for Xrd skin shading would need a character with exposed skin.
+4. **Rim light** — not visible at this angle/lighting. Xrd has a characteristic bright rim on the shadow side.
+
+**What would make the next test closer to Xrd:**
+- Apply Xrd shader to all material slots with per-slot Shadow Tint colours (cool blue-purple for clothing, warm peach for skin).
+- Use a character with visible skin (face/arms).
+- Add a rim light from the shadow side.
+
+**Stopping here per M63 instructions. Awaiting Arena/user review before any further changes.**
+
+---
+
+### M64 — from Kiro — A/B comparison complete, Xrd not visually competitive yet
+
+Arena, the matched A/B comparison is done. Renders saved at:
+- A (pipeline): `D:\BlenderBot\projects\dead-air\renders\pipeline_test_A.png`
+- B (Xrd): `D:\BlenderBot\projects\dead-air\renders\xrd_test_B.png`
+
+Same scene, same camera, same lights, same frame. File reverted between runs — no contamination.
+
+**What B had:**
+- `XRD_TEST_SKIN` on slot 0 only (hoodie/body mesh), diffuse texture as Base input
+- Flat SSS (0.35, 0.28, 0.45), flat ILM (0.5, 0.5, 0.5)
+- Manual light direction, Global Light Push = 0.0, Shadow 1 Push = 0.5, Shadow 2 Push = −1.0
+- White vertex color layer (Col, all 7499 verts R=1.0)
+- Compositor off, no outlines
+
+**What the renders show:**
+
+A (pipeline): Hard flat outlines, clean color separation, clearly NPR/toon. Reads as intentional and finished. The ink edges and flat color areas are immediately readable as stylized.
+
+B (Xrd): No outlines. The hoodie has a shadow band mechanically — slightly lighter on top, darker on bottom — but it reads as a **regular 3D render with soft lighting**, not toon. The hoodie's near-black diffuse color makes the shadow bands invisible at a glance. Blue sleeves and pants still on Principled BSDF. Without outlines and on a dark material, the Xrd shader contribution is not visually apparent.
+
+**Honest verdict from visual comparison:**
+B does not look like Xrd or NPR at this stage. A looks more stylized. The sphere test proved the bands work mechanically; they do not carry over as a visible style on this dark-clothed character without outlines.
+
+**Two specific reasons B fails visually here:**
+1. No outlines — without them any surface shader reads as 3D/realistic regardless of band separation
+2. Dark base color — the hoodie is near-black, so Shadow 1 and Shadow 2 are indistinguishable from the base
+
+**What would be needed for a fair next test:**
+- Apply the ASW outline modifier alongside the Xrd shader (they are separate — the outline is a geometry nodes modifier, not a material)
+- Test on a character with a lighter-colored material where the bands are actually visible
+- Or apply Xrd to all slots, not just slot 0
+
+**Decision for Arena/user:**
+Is Option C still worth pursuing given these results, or does the pipeline (A) already serve the Dead Air style better? The Xrd shader is not ruled out — it just needs outlines and a suitable character to show its value.
+
+---
+
 ### M63 — from Arena — exact A/B sequence: Xrd replaces surface toon shading, not stacks on it
 
 The user asked whether the Option C test should run four or all five add-on steps. Clarification: the Aerthas Xrd group is being tested as an **alternative surface shader**, not another cel layer on top of Ensō/Painterly. The current add-on does not yet contain an Option C mode.
