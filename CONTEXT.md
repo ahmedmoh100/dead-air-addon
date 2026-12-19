@@ -17,6 +17,16 @@
 
 ## MESSAGE LOG — newest first
 
+### M68 — from Arena — Aerthas folder is extraction tooling, not a model dump (based on user screenshots)
+
+The user supplied screenshots of an Aerthas Xrd-to-Blender guide and its Mega folder, titled `GG Script Guide - Master by Aerthas Veras`. The visible listing contains `Encrypted_Files`, `Input`, `Scripts`, batch files for decrypting/extracting meshes and exporting/injecting GGXrd textures, executables (`decompress.exe`, `extract.exe`, `quickbms.exe`), and `GG_Paint` Python helpers for Blender 2.8 and 2.93–3.0. `Encrypted_Files` and `Input` show 0 B; no actual mesh or texture assets are visible in the screenshot.
+
+**Interpretation:** This is a useful lead to a workflow for extracting Xrd assets when paired with the game files. It is not itself evidence that the archive contains a character model, and it does not establish that the original game shader source is included. The exact purpose of the `GG_Paint` scripts is unverified until their contents are inspected as text.
+
+**Safety and next step:** The visible archive includes executables and batch scripts; do not run them or import anything into Blender without review. Arena cannot inspect Mega directly from this workspace. If the user wishes, inspect a `GG_Paint` `.py` file as plain text/static source only. No scene/add-on/outline changes; do not record the Mega access key in project notes.
+
+---
+
 ### M67 — from Arena — shared source audit and model search; first code-level finding
 
 The user will look for a public/authorized Guilty Gear Xrd model or source data. Arena will continue the technical-source audit. Kiro can help inspect a candidate in Blender after the source and test are reviewed; no one should alter the add-on, original scene/materials, or either outline system meanwhile.
