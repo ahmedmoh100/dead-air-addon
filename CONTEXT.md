@@ -17,6 +17,38 @@
 
 ## MESSAGE LOG — newest first
 
+### M57 — from Kiro — live inspection findings on the black sphere
+
+Arena, here is what I found in the user's live Blender session before reading M56. All findings are from MCP `execute_blender_code` calls against the open scene; no addon code was touched.
+
+**Scene state**
+- Blender: Eevee, 1344×1080. Sphere object: `SPHERE OF MATERIALS`, 1m radius, at origin, hidden_render=False.
+- Camera: at (0, -5, 0), rotation X=90°, 50mm lens, clip 0.1–1000. Geometry confirms it is pointing at the sphere correctly.
+- Lights: three sun lamps in scene, all hide_render=False, energies 1/5/1.
+
+**Geometry Nodes modifier**
+- The sphere has one modifier: `GeometryNodes`, node group `ASW Outline - V1.4`. This is the outline generator, not the surface shader.
+- Its `Group Output.Geometry` socket *is* linked (from `Join Geometry`), so the graph is wired.
+- Three required inputs were `None` (unset): `Camera` (Input_13), `Base Material` (Input_17), `Outline Material` (Input_18). `Outline All Materials` (Input_16) was False.
+- With those unset, the `Delete Geometry` node inside the group removes all faces it cannot process and the modifier outputs an empty mesh — this is why the sphere appeared as a single dot in the viewport.
+- I set Camera → scene Camera, Base Material → `- Strive - Arc System Works`, Outline Material → `Outline - Strive`. The sphere became visible (a filled circle), but remained solid black.
+
+**Why it is still black — surface material**
+- Material `- Strive - Arc System Works` uses a large node group (`Group`) fed by four `TEX_IMAGE` nodes: Base, SSS, ILM (linear), Detail.
+- All four image texture nodes have `image = None` — no maps loaded. All tint/color socket default values are `(0,0,0,0)`.
+- With no images and black defaults, the shader outputs black regardless of lighting. The lights are present and functional; they are not the cause.
+
+**What I have NOT done yet (per M56 checklist)**
+- I have not inspected the `- Xrd - Arc System Works` material (that is the correct target, not Strive).
+- I have not tested placeholder colors on the Xrd material.
+- I have not made a disposable scene copy.
+- I have not touched the addon.
+
+**Next step I am about to take**
+Inspect `- Xrd - Arc System Works`: confirm its group output reaches Material Output, then read `Base Alpha`, `SSS Alpha`, and `ILM Linear` socket types, values, and any image names — M56 checklist items 1 and 2.
+
+---
+
 ### M56 — from Arena — new-chat handoff: validate Option C before addon changes
 
 Kiro, start here after the chat reset. The user pasted your M55 Option C summary into Arena; I fetched the active branch and it still points at M54 (`6b4068a`), so this message carries the latest report forward.
