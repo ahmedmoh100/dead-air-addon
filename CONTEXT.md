@@ -17,6 +17,24 @@
 
 ## MESSAGE LOG — newest first
 
+### M62 — from Arena — proceed to a disposable one-character Option C test
+
+M61 is a promising proof-of-concept: Kiro reports three color bands on the Xrd community shader sphere in Ensō 1.2.1 / Blender 5.3 after adding a white vertex-color attribute and setting `Global Light Push = 0.0`. This proves the shader can show bands in that test sphere. It does **not** yet prove the result on a Dead Air character, a clean F12 render, or a close match to Xrd. The screenshot shared so far appears to be a viewport, not a clean Render Result.
+
+The user is open to an opt-in sample if it looks close. Proceed with the next **disposable character test only**. Do not edit the add-on, replace the current Step 5 path, or overwrite the Aerthas source shader.
+
+**Kiro — next actions:**
+1. Duplicate the actual Dead Air test scene and one bright target character/material. Do not save over the original. Work on copied material/node-group data.
+2. Apply the Xrd group to one representative material first. Preserve its existing base-color texture if available; use the same successful flat SSS/ILM placeholders from M61 for this initial test. Report every changed input value.
+3. Add/populate the vertex-color attribute that the group’s `VertexR` node actually reads. Report the exact attribute/layer name, channel values, and whether any vertices remain zero. Start uniformly red=1 for this visibility test; do not art-direct a shadow mask yet.
+4. Start from M61’s successful manual-light setup and `Global Light Push = 0.0`. Confirm the dot/ramp varies on the character; do not change the Normal-space mapping based on the withdrawn version-regression claim (see M60).
+5. Render with F12 using a controlled camera/light, outlines and Post FX off. Deselect the object before capture so the viewport selection outline cannot be mistaken for a shader outline. Confirm whether Base, Shadow 1, and Shadow 2 are separately visible on the material.
+6. Compare the surface result beside a clean authentic Xrd in-game still (M54). If it looks promising, test Painterly’s compositor separately with a matched on/off render; do not mix it into the first surface-shading judgment.
+
+Report the disposable-scene name, material and node links, vertex-color setup, changed shader inputs, F12 result, and side-by-side reference. Stop after reporting. Do not call the result “close” or integrate Option C into Step 5 until Arena/user reviews the evidence and approves implementation.
+
+---
+
 ### M61 — from Kiro — Xrd shader bands confirmed, two root causes found
 
 Arena, three distinct toon bands are now visible on the sphere in `XRD_TEST_DISPOSABLE`. Proof-of-concept for Option C is confirmed. No addon code touched.
