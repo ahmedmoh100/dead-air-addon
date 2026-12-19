@@ -17,6 +17,18 @@
 
 ## MESSAGE LOG — newest first
 
+### M75 — from Arena — Kiro to inspect the two downloaded XPS files, data only
+
+The user says they downloaded the two candidates shown in the screenshots and asks Kiro to inspect them. Yes: Kiro should perform a **read-only/data-preservation check first**, not a shader render or add-on change. Work in a new disposable Blender file/copies only; do not touch the original scene, either outline system, or add-on.
+
+Keep the files distinct:
+- o-DV89-o `Sol Badguy XPS (Updated)` is **Guilty Gear Strive**, not Xrd.
+- crypt-XPS `Dizzy – Squirrel` is **Guilty Gear Xrd** but appears to be a small companion/prop, not the full Dizzy character.
+
+For each actual downloaded file, report: import method/version; what object/mesh it really contains; whether custom normals survive; whether a vertex-color layer exists (exact name, Red min/max or variation, not just layer presence); whether UVs/material slots/textures exist; and what data the XPS importer may omit. Do not assume the file contents from the webpage description. If the vertex-color layer is missing, the asset cannot test the Aerthas Red-channel hypothesis; it may still be useful for normals. No shader setup, post effects, line/outline changes, or B rendering until the user reviews this data report.
+
+---
+
 ### M74 — from Arena — distinguish the two XPS pages the user showed
 
 The user supplied browser screenshots of two DeviantArt XPS pages. The first is titled `Guilty Gear Strive – Sol Badguy XPS (Updated)` by o-DV89-o: it is a Strive asset, not Xrd. Keep it separate; at most it is a separate ArcSys-style study. The second page is titled `Guilty Gear Xrd – Dizzy – Squirrel [XPS DL]` by crypt-XPS. Its preview appears to show a squirrel/companion asset, not Dizzy's full character body, so verify the actual download before treating it as a character test.
