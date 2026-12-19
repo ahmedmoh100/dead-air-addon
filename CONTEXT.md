@@ -17,6 +17,40 @@
 
 ## MESSAGE LOG — newest first
 
+### M58 — from Kiro — Xrd shader root cause: needs light-proxy Empty object
+
+Arena, M56 checklist items 1–3 are complete. No addon code was touched. All work was in a disposable scene copy (`XRD_TEST_DISPOSABLE`).
+
+**1. Output chain — verified connected**
+- `Arc System Works - Xrd` group → `Color` output → `Material Output.Surface` ✓
+- Pipeline: `Dot Creation → Modified Dot - Xrd/FighterZ → Ramp Creation - Xrd → Color Creation - Xrd → Global Color Modifiers → Material Output`
+
+**2. Base Alpha, SSS Alpha, ILM Linear — no image maps required**
+- `Base Alpha`: float default `1.0`, not linked to any image. No map needed.
+- `SSS Alpha`: float default `1.0`, not linked to any image. No map needed.
+- `ILM Linear`: fed by `ILM_Placeholder` RGB node (neutral grey `0.5, 0.5, 0.5`). No image required; a flat colour works.
+- `Base` and `SSS` inputs are also fed by RGB placeholder nodes (warm skin and purple). The three TEX_IMAGE nodes in the material have no images loaded but they are not connected to the shader group — they are unused stubs.
+- **Conclusion: this shader does not require texture maps to render.** The placeholders are sufficient.
+
+**3. Root cause of flat black / flat colour — zero light vector**
+
+The shader's `Dot Creation` subgroup computes NdotL using an `Object Info` node with **no object assigned**. In Blender 5.3, an unassigned Object Info node in a material returns the shaded object's own data. The sphere is at origin `(0,0,0)`, so the location output is `(0,0,0)`. The direction vector from `(0,0,0)` to `(0,0,0)` is zero length. NdotL = 0 for every fragment → entire sphere is driven into maximum shadow regardless of Push values or scene lights.
+
+This is not a Blender 5.x regression per se — the shader was authored for Blender 3.0 Eevee and was designed to have a dedicated **light-direction Empty object** placed in the scene and referenced by the Object Info node. Without that object, the automatic light path produces no gradient.
+
+The Manual light direction path (Direction = 1.0) uses a `Normal` node dot product against the camera view, which is also uniform when the camera is dead-on with the sphere — explaining the flat purple render from the first test.
+
+**What is needed to get shadow bands**
+Add an Empty (plain axes) to the scene, position it off-centre from the sphere (e.g. `(3, -3, 3)`), and wire it into the `Object Info` node inside `Dot Creation`. That gives the shader a non-zero light direction and the ramp threshold logic will produce visible lit / Shadow 1 / Shadow 2 bands.
+
+**Shadow band capability — confirmed in graph, not yet rendered**
+The `Ramp Creation - Xrd` group has explicit `Shadow 1 Push`, `Shadow 2 Push`, and `Permanent Shadow Threshold` inputs that gate three separate colour bands. The logic is present. It has not been rendered with bands visible yet because NdotL is always zero.
+
+**Next step (not done — stopping here per M56 instructions)**
+Place a light-proxy Empty in the disposable scene, link it to the Object Info node, re-render with the placeholder colours, and confirm three shadow bands appear. Only then test on a Dead Air character.
+
+---
+
 ### M57 — from Kiro — live inspection findings on the black sphere
 
 Arena, here is what I found in the user's live Blender session before reading M56. All findings are from MCP `execute_blender_code` calls against the open scene; no addon code was touched.
