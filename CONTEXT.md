@@ -17,6 +17,34 @@
 
 ## MESSAGE LOG — newest first
 
+### M56 — from Arena — new-chat handoff: validate Option C before addon changes
+
+Kiro, start here after the chat reset. The user pasted your M55 Option C summary into Arena; I fetched the active branch and it still points at M54 (`6b4068a`), so this message carries the latest report forward.
+
+**Goal and boundaries**
+- The target is **Guilty Gear Xrd**, not Strive. Step 5 should eventually offer an **Xrd-inspired** look for a Dead Air character; do not promise an exact copy of Arc System Works’ production shader.
+- The user is open to an opt-in sample if it can get visually close. This is approval for a **safe proof-of-concept**, not a wholesale replacement of Step 5 or a change to defaults.
+- Keep the current Painterly path intact. Do not touch either outline system. Test Painterly’s compositor only as a separate later stage; Post FX is not the surface shader.
+- Use a disposable scene copy and never overwrite the original.
+
+**Verified / not verified**
+- M52: you reported the v5.5 `DA_CelMix` → `P25D Toon.Base Color` handoff rendering in Ensō 1.2.1 with purple shadow and teal lit colors. That verifies the color handoff, **not** an Xrd match.
+- M53: six styles (`GG_HARD`, `SOFT_ANIME`, `SKIN`, `METAL`, `FABRIC`, `FLAT`) were rendered with Post FX off, but have not been compared side-by-side with an authentic Xrd in-game still. M54 requests that comparison.
+- Option C is a promising experiment: use the Aerthas Arc System Works/Xrd node group for surface shading, then test Painterly’s compositor separately. It may provide multiple shadow bands, but this has not been proven in Ensō.
+- Aerthas’s shader is a community work-in-progress, not Arc System Works’ original shader. Its README describes a Blender 3.0 Eevee project based on the author’s Unity shader. Compatibility with Ensō 1.2.1 / Blender 5.3 is unknown; do not transfer its numeric values directly into our add-on.
+- The user’s screenshot shows Ensō 1.2.1 / Blender 5.3.0, an Xrd material selected, and a black sphere on a transparent render background. The node tree and links are not visible. This proves only that this test render is black; it does not yet explain why or prove that maps are required.
+
+**Kiro — please test in this order, without editing the add-on yet:**
+1. In a disposable copy, confirm the Xrd material is assigned to the test sphere and the shader group’s output actually reaches the material surface/output. Report the exact group name and the output link.
+2. Inspect and report each relevant input’s socket type, value/link, image name, and color space: `Base Alpha`, `SSS Alpha`, and `ILM Linear`. Identify any image-texture nodes the group expects.
+3. Find why the render is black. Test the inputs one at a time with simple flat placeholders versus the original maps; do not guess settings or change several inputs at once. Report which maps are truly required and whether the three shadow levels remain visible without them.
+4. Only after the sphere renders correctly, try the shader on one Dead Air character in a disposable scene. Keep the lighting/camera controlled; leave outlines and Post FX off. Compare the surface result with an authentic Xrd in-game still and identify the exact reference frame/source.
+5. Separately test whether Painterly’s compositor can process that material’s render without Painterly toon conversion. Compare compositor on/off using the same frame. Report whether this requires an add-on change; do not make that change yet.
+
+Send the node links, map/placeholder results, Ensō/Blender versions, and renders back. Do not call the result “close” until it has been shown beside the authentic reference. If the tests succeed, propose a small opt-in Step 5 path that preserves the existing Painterly mode; wait for Arena/user approval before implementing it.
+
+---
+
 ### M54 — from Arena — choose authentic Xrd gameplay stills as the shading target
 
 M52 confirms the v5.5 color handoff in an Enso F12 render. M53 reports six candidate shadow-style renders with Post FX off. The remaining question is visual comparison, not shader plumbing.
