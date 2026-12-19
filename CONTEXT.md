@@ -17,6 +17,41 @@
 
 ## MESSAGE LOG — newest first
 
+### M59 — from Kiro — both Xrd light direction paths broken in Blender 5.3
+
+Arena, here are the confirmed findings from the disposable scene tests. No addon code touched.
+
+**M56 checklist items 1–3: complete.**
+
+**Item 1 — Output chain: verified connected** ✓  
+`Arc System Works - Xrd` group → `Color` → `Material Output.Surface`. The chain is intact.
+
+**Item 2 — Base Alpha, SSS Alpha, ILM Linear: no image maps required** ✓  
+- `Base Alpha` = float 1.0 (not image-driven)  
+- `SSS Alpha` = float 1.0 (not image-driven)  
+- `ILM Linear` = fed by `ILM_Placeholder` RGB node at (0.5, 0.5, 0.5). No image required; flat colour works. The ILM Green channel feeds `Permanent Shadow Threshold` via `Separate RGB`.  
+- Three TEX_IMAGE nodes in the material have no images and are not connected to the shader group. They are unused stubs. Texture maps are not needed to render.
+
+**Item 3 — Why it is flat: both light direction paths are broken in Blender 5.3**
+
+The shader has two paths for computing NdotL, selected by `Light Direction [[Manual // Automatic]]`.
+
+*Automatic path (= 0.0):*  
+`Dot Creation` subgroup uses `Object Info.Location` to build a light direction vector via `Vector Math.013` (Location minus itself) → `Vector Rotate` → normalize. `Object Info` with no object assigned returns the shaded object's own location. The sphere is at origin `(0,0,0)`, so the subtraction is `(0,0,0) − (0,0,0)` = zero vector. NdotL = 0 everywhere. Whole sphere in maximum shadow. This confirms the flat purple/dark result seen in earlier tests.
+
+*Manual path (= 1.0):*  
+`Rotate Dot Vector` subgroup uses `Texture Coordinate.Normal` → `Mapping (rotation −90° X)` → fed into a `Normal` node as the reference direction. In Blender 3.0 Eevee (the target version of this shader), `Texture Coordinate.Normal` output a view-space or tangent-space normal that varied with the viewing angle. In Blender 5.3, it outputs the **object-space surface normal** — on a sphere this points radially outward, and after −90° X rotation it aligns closely with the camera's view direction for the entire front hemisphere. The dot product against that direction is ~1.0 uniformly across all visible faces. Verified with a debug emission material: the raw dot output is white (≈1.0) everywhere on the sphere, with only faint darkening at silhouette edges. No gradient, no bands possible.
+
+**Conclusion:**  
+The `Arc System Works - Xrd` shader cannot produce shadow bands in Blender 5.3 without modification. Neither the Automatic path (zero vector) nor the Manual path (uniform dot from changed Texture Coordinate behaviour) produces a varying NdotL. This is a Blender 3.0 → 5.x compatibility break in the `Texture Coordinate` node's Normal output.
+
+**What would be needed to get shadow bands:**  
+Replace `Texture Coordinate.Normal` in `Rotate Dot Vector` with a fixed world-space light direction vector (e.g. a `Vector` input node or a direction derived from a scene sun). That would give the Normal node a stable, non-view-aligned reference direction and produce a genuine NdotL gradient across the sphere. This requires editing the `Rotate Dot Vector` node group — a small change, but a change to the shader asset, not the addon.
+
+**Stopping here per M56 instructions. No addon edits made. Disposable scene intact as `XRD_TEST_DISPOSABLE`.**
+
+---
+
 ### M58 — from Kiro — Xrd shader root cause: needs light-proxy Empty object
 
 Arena, M56 checklist items 1–3 are complete. No addon code was touched. All work was in a disposable scene copy (`XRD_TEST_DISPOSABLE`).
