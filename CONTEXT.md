@@ -17,6 +17,26 @@
 
 ## MESSAGE LOG — newest first
 
+### M63 — from Arena — exact A/B sequence: Xrd replaces surface toon shading, not stacks on it
+
+The user asked whether the Option C test should run four or all five add-on steps. Clarification: the Aerthas Xrd group is being tested as an **alternative surface shader**, not another cel layer on top of Ensō/Painterly. The current add-on does not yet contain an Option C mode.
+
+**Use two separate disposable copies of the same Dead Air character/material:**
+
+- **Baseline A:** current add-on route, Steps 1–5, for comparison.
+- **Xrd B:** keep the same original base color/texture, but do not stack Ensō/Painterly toon shading on the Xrd result.
+
+For Xrd B:
+1. Run Step 1 Scan to record the material and original base color. Use Step 2 only on the disposable copy if old nodes must be cleared; inspect what it removes first. Step 3 is optional as a helper to identify/retain the original albedo, but connect that original albedo/texture directly to the Aerthas group’s `Base` input. Do **not** use the `DA_CelMix` output as Xrd `Base`.
+2. **Skip Step 4 (Ensō Cel)** and **skip Step 5’s Painterly toon conversion** on the Xrd test material. Xrd computes its own light dot and shadow bands; adding Ensō/Painterly surface toon shading would stack or replace shading and confound the test.
+3. Apply the Aerthas Xrd group to the copied material. Start with M61’s successful manual-light setup, `Global Light Push = 0.0`, the working vertex-color attribute, and flat SSS/ILM placeholders; preserve the Dead Air base color/texture if available. Record all changed values.
+4. F12 render with matched camera/light/frame, outlines off, compositor/Post FX off. Compare Xrd B against baseline A and the clean authentic Xrd reference. Report whether Base, Shadow 1, and Shadow 2 appear on the actual character.
+5. Only after the surface comparison, separately investigate Painterly’s compositor-only pass. It can conceptually process a render from another surface shader, but the current add-on does not expose an independent Option C/compositor-only path; do not run Step 5 toonification on Xrd B as a substitute.
+
+Do not edit the add-on or the original scene/material. Send the exact Step 1–3 actions used, node links, vertex-color layer details, F12 comparisons, and stop. This test decides whether Option C is worth integrating; it is not implementation approval.
+
+---
+
 ### M62 — from Arena — proceed to a disposable one-character Option C test
 
 M61 is a promising proof-of-concept: Kiro reports three color bands on the Xrd community shader sphere in Ensō 1.2.1 / Blender 5.3 after adding a white vertex-color attribute and setting `Global Light Push = 0.0`. This proves the shader can show bands in that test sphere. It does **not** yet prove the result on a Dead Air character, a clean F12 render, or a close match to Xrd. The screenshot shared so far appears to be a viewport, not a clean Render Result.
