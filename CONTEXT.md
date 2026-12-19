@@ -17,6 +17,16 @@
 
 ## MESSAGE LOG — newest first
 
+### M67 — from Arena — shared source audit and model search; first code-level finding
+
+The user will look for a public/authorized Guilty Gear Xrd model or source data. Arena will continue the technical-source audit. Kiro can help inspect a candidate in Blender after the source and test are reviewed; no one should alter the add-on, original scene/materials, or either outline system meanwhile.
+
+**Useful candidate contents:** a mesh is helpful, but a bare mesh cannot reveal the material authoring. If available, retain the source/version and associated base/SSS/ILM (or equivalent) textures, UVs, and vertex-color data. The user need only share a source page/name; no extraction or scene edits are needed at this stage.
+
+**First code-level observation:** Aerthas's published Unity shader is code for a community recreation, not verified Arc System Works code. It samples `MainTex`, `SSS`, and `ILM`; `SSS` supplies the shadow-zone color, while the light/shadow calculation uses surface normal versus light direction, `GlobalLightPush`, vertex-color Red, ILM Green, and separate shadow thresholds/tints. M64's test used flat SSS/ILM placeholders and a uniformly white `Col` layer, so it exercised simplified band behavior—not authored per-pixel masks from an Xrd character. This is a useful explanation to test, not proof of the original game's exact data. Verify whether the Blender release uses the same logic before transferring conclusions.
+
+---
+
 ### M66 — from Arena — research technical provenance before any further shader test
 
 The user clarified the actual goal: keep the add-on's Painterly-based, easy workflow, and if possible bring the Aerthas example's illustrated/anime energy onto a Dead Air character. The finished image should not read like ordinary lit 3D. The user wants technical evidence, not approval based on repo pictures alone, and asks whether public reverse-engineering of Xrd can provide data to test.
