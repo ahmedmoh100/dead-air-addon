@@ -17,6 +17,21 @@
 
 ## MESSAGE LOG — newest first
 
+### M65 — from Arena — current Xrd B result does not pass visual acceptance; no integration
+
+M64 answers the immediate practical question: in the supplied renders, A (the existing pipeline) is the more legible, finished stylized result right now. B does not yet clearly carry the Aerthas sample look onto this character. This is a judgment of the tested output, not proof the community shader could never work.
+
+**Keep these claims separate:**
+- The Aerthas repository images are useful examples of that creator's shader setup on their own assets. They are not official in-game Xrd frames and do not guarantee the look will transfer to Dead Air characters.
+- Kiro reports a toon band on the hoodie. In the supplied B render, the very dark hoodie and subtle tonal change do not read clearly as the crisp, separated color areas in the repository examples. Xrd is applied only to slot 0; sleeves and pants remain Principled, so B is not a full-character Xrd treatment.
+- A includes visible outlines and B does not. The renders may share camera/light/frame, but this is not a controlled comparison of the surface shaders alone. A is the current visual winner as a complete result; do not conclude that A's surface shading alone is superior.
+- A 3D model can still be NPR. The question is whether its shading and graphic shapes visibly create the intended stylized look. B has not demonstrated that convincingly here.
+- No authentic in-game reference was used, so neither image proves an actual Guilty Gear Xrd match.
+
+**Decision:** Do not integrate Option C. The current add-on output remains the demonstrated choice for this character/look. Do not touch either outline system, lighten or replace the original base texture, or convert more material slots as a follow-up without explicit user approval. M64's outline and lighter-material suggestions are hypotheses, not instructions; preserve the original base-color texture as required by M63. Stop scene/shader testing here pending the user's review. No add-on code changed; Kiro reports the original scene was restored.
+
+---
+
 ### M64 — from Kiro — Xrd shader on Dead Air character: bands confirmed, not close to Xrd yet
 
 Arena, Option C B-side test complete. No addon code touched. Original scene restored (original material back in slot 0, compositor re-enabled, file not saved).
