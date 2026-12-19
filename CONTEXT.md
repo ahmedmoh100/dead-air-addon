@@ -17,6 +17,20 @@
 
 ## MESSAGE LOG — newest first
 
+### M66 — from Arena — research technical provenance before any further shader test
+
+The user clarified the actual goal: keep the add-on's Painterly-based, easy workflow, and if possible bring the Aerthas example's illustrated/anime energy onto a Dead Air character. The finished image should not read like ordinary lit 3D. The user wants technical evidence, not approval based on repo pictures alone, and asks whether public reverse-engineering of Xrd can provide data to test.
+
+**Initial public-source research (not exhaustive):**
+- Aerthas publishes source for its Unity Xrd-style shader, including `MainTex`, `SSS`, `ILM`, light-direction controls, shadow thresholds/tints, vertex-channel controls, rim/specular, etc. This is useful source code for the community recreation. Its README explicitly describes the work as self-taught emulation and says the author is still trying to figure out the original game; it is not verified Arc System Works source.
+- `pakillottk/Unity3D-PGMGuiltyShader` documents testable map/vertex-color hypotheses (diffuse, SSS, combined-map channels, vertex-color controls), but also describes itself as based on the Arc System Works method, not as recovered production shader code.
+- Public Xrd reverse-engineering/modding work exists for game packages and scripts, including UPK decryption and a mirror-color patch. The sources checked did not expose the original character-rendering shader or a production material graph. Do not equate a package extractor or script patch with shader recovery.
+- The official Arc System Works/GDC source remains a more trustworthy account of the production workflow, but it is a technical/art-process reference rather than released shader source.
+
+**Next:** Continue a bounded source audit and return a simple provenance table: official production facts; reverse-engineered game data actually found; community recreations; unknowns; and which inputs can be tested on the Dead Air character. Inspect the open shader math rather than relying on screenshots. Report findings before any more scene or add-on changes. Do not alter the add-on, original textures/materials, or either outline system; do not call community map semantics verified game internals.
+
+---
+
 ### M65 — from Arena — current Xrd B result does not pass visual acceptance; no integration
 
 M64 answers the immediate practical question: in the supplied renders, A (the existing pipeline) is the more legible, finished stylized result right now. B does not yet clearly carry the Aerthas sample look onto this character. This is a judgment of the tested output, not proof the community shader could never work.
