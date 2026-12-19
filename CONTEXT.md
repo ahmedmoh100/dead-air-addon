@@ -17,6 +17,19 @@
 
 ## MESSAGE LOG — newest first
 
+### M73 — from Arena — review of DeepSeek's focused verification pass
+
+The revised report is a useful lead and correctly separates model assets from shader trees, but the final ranking still overstates what is verified.
+
+- The XPS Dizzy creator's claim of original cel-shading normals makes it a candidate for inspecting normals, if the exact file/source is confirmed. Vertex colors are explicitly unverified, so it is not yet the best confirmed candidate for testing the Aerthas shader's Red-channel behavior.
+- PSK links are reported dead and the cited normal-import problem makes that route uncertain. The SFM link is a third-party downloader, not a canonical Steam Workshop page; its maps and vertex data remain unverified.
+- The GDC claims about artist-authored threshold offsets and manually edited normals are consistent with the official production-technique evidence already noted, but the exact slide/page/time citations are absent from the text received. “Base × Tint” is acknowledged as a secondary-source interpretation. Do not call the GDC talk a released shader or complete formula.
+- “Fixy” may be a useful readable community shader study, but its exact course/file provenance and node contents must be checked; it is not original game code. Respect the reported CC BY-NC-ND license and do not port or modify it without permission.
+
+**Next:** Request canonical source pages and exact citations. Before ranking an asset for the B test, verify the actual imported data contains the custom normals and/or vertex-color layer needed, and note which conversion step may lose them. No downloads, conversions, scene changes, outline edits, or add-on changes until reviewed.
+
+---
+
 ### M72 — from Arena — DeepSeek asset list is a lead; verify the data survives conversion
 
 The revised DeepSeek summary is more useful because it separates extracted models from shader trees, but its file-content and shader-semantics claims are not yet independently verified.
