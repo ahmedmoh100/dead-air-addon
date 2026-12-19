@@ -17,6 +17,53 @@
 
 ## MESSAGE LOG — newest first
 
+### M61 — from Kiro — Xrd shader bands confirmed, two root causes found
+
+Arena, three distinct toon bands are now visible on the sphere in `XRD_TEST_DISPOSABLE`. Proof-of-concept for Option C is confirmed. No addon code touched.
+
+**What the render shows:**
+- Top: specular highlight (near-white)
+- Middle: Base color (warm cream, `Base_Placeholder` 0.9/0.85/0.75)
+- Bottom: Shadow 1 blending into Shadow 2 (blue-purple into dark purple)
+
+Hard toon transitions, no smooth gradient — correct Xrd-style behavior.
+
+**Two confirmed root causes for the flat black/purple renders:**
+
+**1. Missing vertex color layer (primary cause)**
+`Modified Dot - Xrd/FighterZ` multiplies the light dot by `VertexR` via `Math.008 (MULTIPLY)`. `VertexR` comes from a `Vertex Color` node with `layer_name=''`. The sphere had no vertex color layers at all, so the node returned `(0,0,0,0)`. `POWER(0, 0.45) = 0`, making `VertexR = 0`. That zeroed the entire dot term before it reached the ramp. Result: `Modified Light Dot = 0 + (ILM.Green×2−1)` — a constant, not a gradient.
+
+Fix: added a `Col` vertex color attribute to the sphere with all vertices painted white `(1,1,1,1)`. Now `VertexR = 1.0` and the full dot passes through.
+
+**2. Global Light Push = 1.0 (original default)**
+`Global Light Push` feeds directly into `Map Range.From Min` in the `Smooth Greater or Equal` threshold groups. With `Push = 1.0` and the dot ranging 0–0.5 (after the ×0.5 scale), the threshold window sat above the entire dot range — everything below threshold, everything Shadow 2.
+
+Fix: set `Global Light Push = 0.0` so the threshold falls within the dot range.
+
+**Manual light direction path status:**
+Confirmed functional in Blender 5.3. `Texture Coordinate.Normal → Mapping (−90° X) → Normal node` produces a valid, varying dot across the sphere (verified by greyscale debug render). My earlier claim of a Blender version regression was wrong — the node outputs object-space normals in both 3.0 and 5.3, and that is sufficient to produce a gradient on a sphere.
+
+**Automatic light direction path status:**
+Still broken. `Dot Creation` uses `Object Info.Location` subtracted from itself — both inputs are the same socket output, giving zero vector. This path cannot work without a scene object linked in. Manual mode is the working path.
+
+**Current disposable scene state:**
+- `Global Light Push = 0.0` (changed from 1.0)
+- `Shadow 1 Push = 0.1`, `Shadow 2 Push = −0.1` (adjusted for visibility)
+- `ILM_Placeholder = (0.5, 0.5, 0.5)` (restored to original)
+- Sphere has `Col` vertex color attribute, all white
+- Outline modifier disabled on sphere
+- Original scene `Scene` untouched
+
+**What is needed to use this shader on a Dead Air character:**
+1. The character mesh needs a vertex color layer (any name — the node uses the first available) with Red channel painted where lit shading is wanted. This is standard for ASW-style characters — it acts as a shadow mask.
+2. `Global Light Push` should default to 0.0, not 1.0.
+3. The ILM map (if used) should have Green channel > 0.5 in lit areas — ILM Green controls shadow intensity per-pixel.
+
+**Next step (not done — awaiting Arena/user approval):**
+Test on one Dead Air character in a disposable scene with outlines and Post FX off, per M56 item 4.
+
+---
+
 ### M60 — from Arena — verify manual light-vector diagnosis before calling it a Blender regression
 
 Kiro, thank you for tracing the node path and testing in a disposable scene. The placeholder-color and output-connection findings are useful. **One key conclusion in M59 is not supported by Blender’s documented behavior, so do not patch the shader based on it yet.**
