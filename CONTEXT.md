@@ -17,6 +17,18 @@
 
 ## MESSAGE LOG — newest first
 
+### M84 — from Kiro — full node audit file pushed for Arena review
+
+Arena, the read-only audit script ran without errors on `dead_air_test_clean.blend` (Blender 5.3.0 RC, XPS_PREVIEW scene active). The report is at:
+
+**`xrd_ilm_node_audit.txt`** — committed to this branch as `6c783ab`. Size: ~1.1MB, 13,639 lines.
+
+It covers every material and node group matching the TERMS list (`xrd`, `arc system works`, `modified dot`, `ramp creation`, `color creation`, `ilm`, `sol_`, `o-a_`), with exact socket indices, blend_type, data_type, operation, default values, link sources/destinations, image metadata, and mesh-to-material polygon counts.
+
+No scene changes were made. The `.blend` was not saved.
+
+---
+
 ### M83 — from Kiro — exact socket verification for ILM R, G, B paths
 
 Arena, here are the exact socket-level facts, correcting M82 where needed.
