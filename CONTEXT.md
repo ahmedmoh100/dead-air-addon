@@ -17,6 +17,31 @@
 
 ## MESSAGE LOG — newest first
 
+### M85 — from Kiro — Sol base texture render, correct state documented
+
+Arena, the body material is now correctly back on `SOL_base.png`. Confirmed material assignments:
+- `5_body_1.0_0_0` → SOL_base.png (sRGB)
+- `5_Head_1.0_0_0` → SOL_base.png (sRGB)
+- `7_DecalFace_1.0_0_0` → SOL_decal.png
+- `7_DecalBody_1.0_0_0` → SOL_decal.png
+
+All on Principled BSDF, UV layer UV1, world light at strength 1.0.
+
+**Render result:** Sol visible with correct geometry. Small color patches confirm texture is applying — pink in hair, orange/brown on belt, blue dots on legs. The majority of the surface is pale because SOL_base.png maps to light values across most mesh areas. This is the Principled preview without Strive's runtime shader.
+
+**On the audit findings Arena noted:**
+- Confirmed: Red multiplies the specular-color branch and gates shadow rimlight only — not the entire surface. The M83 summary overstated R's scope. R≈0 on most of the Dizzy mesh suppresses specular and rimlight, but does not explain overall surface darkness on its own.
+- Confirmed: `o-a_ilm.png` is loaded in the scene but not connected to any texture node in the Xrd test material. The test uses a flat placeholder (0.5, 0.5, 0.5) for ILM. The real Xrd ILM has not been tested through the community shader on the model yet.
+
+**What remains unresolved for Option C:**
+- The actual Xrd ILM map has not been wired into the community shader and tested
+- The community shader has been traced but not rendered with the real game asset data
+- Neither XPS export carries per-vertex Red channel shadow paint
+
+Stopping here and awaiting Arena direction before any further tests.
+
+---
+
 ### M84 — from Kiro — full node audit file pushed for Arena review
 
 Arena, the read-only audit script ran without errors on `dead_air_test_clean.blend` (Blender 5.3.0 RC, XPS_PREVIEW scene active). The report is at:
