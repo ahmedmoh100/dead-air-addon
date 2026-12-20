@@ -50,11 +50,18 @@ chk("source notice identifies the upstream project and license",
     and "GPL-3.0" in open(NOTICE_PATH, encoding="utf-8").read())
 chk("Step 5 exposes the Aerthas Xrd profile",
     "AERTHAS_XRD" in cls_code and "GG-style — Aerthas Xrd shader" in cls_code)
-chk("profile selects Painterly Anime Cel + Clean preset",
-    "p25d_medium_key = 'ANIME'" in execute_code
-    and "p25d_preset_key = 'CLEAN'" in execute_code)
-chk("UI discloses that Painterly style values remain scene-wide",
-    "Painterly medium/preset/shadows stay scene-wide." in cls_code)
+chk("Aerthas leaves the user's Medium and Preset selections independent",
+    "p25d_medium_key = medium_map.get(self.medium)" in execute_code
+    and "p25d_preset_key = preset_map.get(self.preset)" in execute_code
+    and "p25d_medium_key = 'ANIME'" not in execute_code
+    and "p25d_preset_key = 'CLEAN'" not in execute_code)
+chk("Medium and Preset controls stay visible with Aerthas selected",
+    "layout.prop(self, 'preset')" in cls_code
+    and "layout.prop(self, 'medium')" in cls_code)
+chk("UI explains Aerthas and scene-wide shadow behavior",
+    "Aerthas Xrd surface shader + flat Painterly shadows." in cls_code
+    and "Painterly shadow values remain scene-wide." in cls_code)
+chk("bl_info version is 5.7", '"version": (5, 7)' in source)
 chk("profile appends the bundled node group",
     "bpy.data.libraries.load" in function_source("_load_aerthas_xrd_group")
     and "AERTHAS_XRD_LIBRARY_PATH" in function_source("_load_aerthas_xrd_group"))

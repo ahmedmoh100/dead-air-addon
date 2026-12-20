@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (5, 6),
+    "version": (5, 7),
     "blender": (5, 2, 0),
     "category": "Material",
     "description": "Dead Air NPR pipeline — Ens\u014d, Painterly, and Aerthas Xrd-style shading.",
@@ -1684,8 +1684,8 @@ class DA_OT_Painterly(Operator):
 
     shadow_style: EnumProperty(
         name="Shadow Style",
-        description=("Choose the shadow treatment. The Aerthas Xrd option loads its "
-                     "surface shader and uses Painterly Anime Cel + Clean Product."),
+        description=("Choose the shadow treatment. Aerthas Xrd adds its surface shader "
+                     "without changing the independently selected Painterly medium or preset."),
         items=[
             ('NONE',        "None — keep as-is",                 ""),
             ('AERTHAS_XRD', "GG-style — Aerthas Xrd shader",      "Apply the Xrd node group to selected materials"),
@@ -1707,13 +1707,12 @@ class DA_OT_Painterly(Operator):
         layout.prop(self, "shadow_style")
         if self.shadow_style == 'AERTHAS_XRD':
             box = layout.box()
-            box.label(text="Uses Aerthas Xrd surface shading.", icon='SHADING_RENDERED')
-            box.label(text="Painterly: Anime Cel + Clean / Product + flat surface shadows.")
-            box.label(text="Only selected materials get the Aerthas shader.")
-            box.label(text="Painterly medium/preset/shadows stay scene-wide.")
-        else:
-            layout.prop(self, "preset")
-            layout.prop(self, "medium")
+            box.label(text="Aerthas Xrd surface shader + flat Painterly shadows.", icon='SHADING_RENDERED')
+            box.label(text="Aerthas is applied only to the target materials.")
+            box.label(text="Medium and Preset are chosen separately.")
+            box.label(text="Painterly shadow values remain scene-wide.")
+        layout.prop(self, "preset")
+        layout.prop(self, "medium")
         layout.separator()
         layout.prop(self, "selected_only")
         layout.separator()
@@ -1797,12 +1796,8 @@ class DA_OT_Painterly(Operator):
         # what made Step 5 apply something the user never picked.
         p25d_medium_key = medium_map.get(self.medium)
         p25d_preset_key = preset_map.get(self.preset)
-        if use_aerthas_xrd:
-            # The source group supplies the hard surface bands. Painterly's
-            # Anime/Clean settings keep its own material treatment restrained;
-            # its flat shadow profile avoids stacking a second banded shader.
-            p25d_medium_key = 'ANIME'
-            p25d_preset_key = 'CLEAN'
+        # Aerthas is an independent Shadow Style choice. The selected Painterly
+        # Medium and Preset are deliberately left as the user chose them.
 
         # ── Step 1: Snapshot ALL scene.p25d values ───────────────────────────
         _SKIP = {'rna_type', 'key_light', 'light_scale', 'stroke_phase',

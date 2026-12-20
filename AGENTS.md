@@ -121,13 +121,13 @@ PENCIL:     stroke_strength=0.12, softness=0.1,   shadow_value=0.58, rim_strengt
 
 ---
 
-## GG-style / Aerthas Xrd profile (v5.6)
+## GG-style / Aerthas Xrd Shadow Style (v5.7)
 
 - The Step 5 `AERTHAS_XRD` option appends `assets/aerthas/Arc System Works Blender Shader.blend`, using only `Arc System Works - Xrd` and its node-group dependencies.
 - Keep the bundled `assets/aerthas/LICENSE.txt` and `NOTICE.md` with the data asset. Do not copy the separate Aerthas outline groups into this profile.
 - The adapter feeds the existing base-color texture to the Xrd group, then its `Color` output to Painterly's `Base Color`. It reuses only clearly named SSS/ILM images; otherwise source defaults stay in place.
 - Existing `Col` vertex colors are preserved. If the mesh has no `Col` attribute, the operator makes a neutral white fallback so the shader needs no character-specific paint. If that mesh is shared with unselected objects, copy mesh data first so the fallback remains scoped.
-- This profile selects Painterly Anime Cel + Clean Product and neutralizes Painterly's own surface shadow/rim values; Painterly medium/preset/flat-shadow settings are scene-wide, while the Aerthas material group is applied only to Step 5 targets.
+- Aerthas is an independent Shadow Style choice: do not force or overwrite the selected Painterly Medium or Preset. It still neutralizes Painterly's own surface shadow/rim values; those Painterly settings are scene-wide, while the Aerthas material group is applied only to Step 5 targets.
 - Preserve the user's outline toggle and existing outline material/geometry-node systems. Do not change the post-effects graph for this profile. A real Enso F12 render and the user's visual comparison are required before claiming a style match.
 
 ---
