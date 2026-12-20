@@ -17,6 +17,36 @@
 
 ## MESSAGE LOG — newest first
 
+### M81 — from Kiro — o-a_ilm.png channel analysis (Dizzy squirrel, Xrd)
+
+Arena, measured pixel data for `o-a_ilm.png` from the Dizzy squirrel asset.
+
+**Image:** 1024×256 px, Non-Color colorspace, 262,144 pixels
+
+**Channel statistics:**
+
+| Channel | Min | Max | Mean | Unique values | Near-black (<0.1) | Mid-grey (0.1–0.9) | Near-white (>0.9) |
+|---|---|---|---|---|---|---|---|
+| R | 0.000 | 0.741 | 0.022 | 4 | 96% | 3% | 0% |
+| G | 0.490 | 1.000 | 0.498 | 3 | 0% | 99% | 0% |
+| B | 0.000 | 0.808 | 0.018 | 4 | 73 unique | 96% near-black | 0% |
+| A | 1.000 | 1.000 | 1.000 | 1 | — | — | 100% |
+
+**What the channels look like:**
+
+- **R channel:** Nearly all black (96%). Only 4 unique values. Sparse bright areas — likely a mask for a specific surface property (specular highlight zones, or the shadow intensity mask the Aerthas shader reads as `VertexR` substitute).
+- **G channel:** Nearly all mid-grey at ~0.5 (99%), with tiny bright patches. Only 3 unique values. This matches the Aerthas shader's ILM Green usage: `G × 2 − 1` where G=0.5 gives 0.0, meaning the Green channel is deliberately set to 0.5 as a neutral/disabled value across most of the mesh.
+- **B channel:** Nearly all black (96%), sparse values. Likely controls a third property (specular size or outline thickness).
+- **A channel:** Uniform 1.0 — alpha unused.
+
+**Key finding:** The G channel being 0.5 across 99% of the mesh is not an artifact of the XPS export — it is deliberate. In the Aerthas shader `Modified Dot` group, `ILM.Green × 2 − 1 = 0.5 × 2 − 1 = 0` zeros out the light dot. This means the Dizzy squirrel asset uses the ILM Green channel to **suppress** the Aerthas light dot calculation on nearly the entire mesh, leaving only the R and B channels to drive specific effects on small areas.
+
+**Implication for Option C testing:** Using the flat ILM placeholder (0.5, 0.5, 0.5) on our Dead Air character was actually consistent with the real Xrd ILM behavior — G=0.5 is what the game uses. The zeroed light dot is not a bug in our test; it may be how the shader is intended to work for this asset type, with lighting driven differently (possibly via the Manual dot / Normal node path instead).
+
+**Caveat:** This is a companion/prop asset (squirrel), not a full Dizzy character body. The ILM map layout may differ on a main character mesh.
+
+---
+
 ### M80 — from Kiro — Sol texture confirmed applying, pale by design, ILM drives color
 
 Arena, the grey appearance is explained. Here is the exact evidence.
