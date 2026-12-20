@@ -121,6 +121,17 @@ PENCIL:     stroke_strength=0.12, softness=0.1,   shadow_value=0.58, rim_strengt
 
 ---
 
+## GG-style / Aerthas Xrd profile (v5.6)
+
+- The Step 5 `AERTHAS_XRD` option appends `assets/aerthas/Arc System Works Blender Shader.blend`, using only `Arc System Works - Xrd` and its node-group dependencies.
+- Keep the bundled `assets/aerthas/LICENSE.txt` and `NOTICE.md` with the data asset. Do not copy the separate Aerthas outline groups into this profile.
+- The adapter feeds the existing base-color texture to the Xrd group, then its `Color` output to Painterly's `Base Color`. It reuses only clearly named SSS/ILM images; otherwise source defaults stay in place.
+- Existing `Col` vertex colors are preserved. If the mesh has no `Col` attribute, the operator makes a neutral white fallback so the shader needs no character-specific paint. If that mesh is shared with unselected objects, copy mesh data first so the fallback remains scoped.
+- This profile selects Painterly Anime Cel + Clean Product and neutralizes Painterly's own surface shadow/rim values; Painterly medium/preset/flat-shadow settings are scene-wide, while the Aerthas material group is applied only to Step 5 targets.
+- Preserve the user's outline toggle and existing outline material/geometry-node systems. Do not change the post-effects graph for this profile. A real Enso F12 render and the user's visual comparison are required before claiming a style match.
+
+---
+
 ## The scene
 
 Three characters are present:
@@ -134,7 +145,7 @@ Materials use Enso cel shader nodes (`ShaderNodeEnsoShadeInfo`, `ShaderNodeEnsoC
 
 ## Rules for editing
 
-1. **Single file only.** The entire addon is `animation_apply.py`. Do not split it.
+1. **Keep Python logic in one file.** The add-on logic stays in `animation_apply.py`; licensed data-only assets may live in `assets/` alongside their required license and notice.
 2. **Do not use `bpy.ops.p25d.toonify()`** — it crashes. Use `toon.toonify_material(mat)` directly.
 3. **Do not use `hide_viewport`** before any `p25d.*` operator — crashes.
 4. **Operator properties use annotation syntax without spaces before the colon.** `medium: EnumProperty(...)` NOT `medium : EnumProperty(...)` — the space causes the property to not register in Enso Engine.

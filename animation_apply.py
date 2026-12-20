@@ -1,10 +1,10 @@
 bl_info = {
     "name": "Dead Air — Pipeline Tools",
     "author": "Dead Air Pipeline",
-    "version": (5, 5),
+    "version": (5, 6),
     "blender": (5, 2, 0),
     "category": "Material",
-    "description": "Dead Air NPR pipeline — VRoid prep, head link, AccuRIG export, Ens\u014d + Painterly.",
+    "description": "Dead Air NPR pipeline — Ens\u014d, Painterly, and Aerthas Xrd-style shading.",
 }
 
 import bpy
@@ -711,6 +711,9 @@ SHADOW_PRESETS = {
         'rim_strength': 0.00, 'rim_color': (1.0, 1.0, 1.0, 1.0),
     },
 }
+# Painterly's own shadow contribution is neutral for this profile; the Aerthas
+# node group supplies the surface shadow bands.
+SHADOW_PRESETS['AERTHAS_XRD'] = dict(SHADOW_PRESETS['FLAT'])
 
 # The nine settings that have a per-OBJECT counterpart, from painterly_25d's
 # toon.py SETTINGS table (the ones with a non-None second element). These are
@@ -1350,6 +1353,286 @@ def _wire_enso_mix_to_painterly(nodes, links, p25d_node):
     return True
 
 
+AERTHAS_XRD_GROUP_NAME = "Arc System Works - Xrd"
+AERTHAS_XRD_NODE_NAME = "DA_Aerthas_Xrd"
+AERTHAS_XRD_VERTEX_LAYER = "Col"
+AERTHAS_XRD_LIBRARY_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "assets", "aerthas", "Arc System Works Blender Shader.blend",
+)
+
+
+def _load_aerthas_xrd_group():
+    """Append Aerthas' Xrd material node group and its group dependencies."""
+    group = bpy.data.node_groups.get(AERTHAS_XRD_GROUP_NAME)
+    if group is not None:
+        return group
+    if not os.path.isfile(AERTHAS_XRD_LIBRARY_PATH):
+        raise FileNotFoundError(
+            "Aerthas shader data is missing: " + AERTHAS_XRD_LIBRARY_PATH)
+
+    with bpy.data.libraries.load(AERTHAS_XRD_LIBRARY_PATH, link=False) as (src, dst):
+        if AERTHAS_XRD_GROUP_NAME not in src.node_groups:
+            raise RuntimeError(
+                f"{AERTHAS_XRD_GROUP_NAME!r} was not found in the bundled shader data")
+        dst.node_groups = [AERTHAS_XRD_GROUP_NAME]
+
+    group = bpy.data.node_groups.get(AERTHAS_XRD_GROUP_NAME)
+    if group is None:
+        raise RuntimeError("Blender did not append the Aerthas Xrd node group")
+
+    # The source graph reads the red channel of this color attribute. Existing
+    # Col data is left intact; a neutral white layer is created only when absent.
+    for node in getattr(group, "nodes", ()):
+        try:
+            if node.bl_idname == "ShaderNodeVertexColor":
+                node.layer_name = AERTHAS_XRD_VERTEX_LAYER
+            elif node.bl_idname == "ShaderNodeAttribute":
+                node.attribute_name = AERTHAS_XRD_VERTEX_LAYER
+        except Exception:
+            pass
+    return group
+
+
+def _ensure_aerthas_vertex_layer(obj):
+    """Keep existing Col art data; create an all-white, no-paint fallback if absent."""
+    mesh = getattr(obj, "data", None)
+    if mesh is None:
+        return False, "mesh data is unavailable"
+
+    color_attributes = getattr(mesh, "color_attributes", None)
+    if color_attributes is not None:
+        try:
+            if color_attributes.get(AERTHAS_XRD_VERTEX_LAYER) is not None:
+                return False, ""
+            # Avoid adding an attribute to an unselected linked duplicate that
+            # shares this mesh. Existing Col data needs no edit and stays shared.
+            if getattr(mesh, "users", 1) > 1:
+                mesh = mesh.copy()
+                obj.data = mesh
+                color_attributes = mesh.color_attributes
+            layer = color_attributes.new(
+                name=AERTHAS_XRD_VERTEX_LAYER,
+                type="FLOAT_COLOR",
+                domain="POINT",
+            )
+            values = [1.0, 1.0, 1.0, 1.0] * len(layer.data)
+            try:
+                layer.data.foreach_set("color", values)
+            except Exception:
+                for item in layer.data:
+                    item.color = (1.0, 1.0, 1.0, 1.0)
+            return True, ""
+        except Exception as e:
+            return False, str(e)
+
+    # Compatibility fallback for older Blender builds.
+    vertex_colors = getattr(mesh, "vertex_colors", None)
+    if vertex_colors is not None:
+        try:
+            if vertex_colors.get(AERTHAS_XRD_VERTEX_LAYER) is not None:
+                return False, ""
+            if getattr(mesh, "users", 1) > 1:
+                mesh = mesh.copy()
+                obj.data = mesh
+                vertex_colors = mesh.vertex_colors
+            layer = vertex_colors.new(name=AERTHAS_XRD_VERTEX_LAYER)
+            for item in layer.data:
+                item.color = (1.0, 1.0, 1.0, 1.0)
+            return True, ""
+        except Exception as e:
+            return False, str(e)
+    return False, "this Blender build has no color-attribute API"
+
+
+def _aerthas_texture_node(nodes, tokens, excluded_image=None):
+    """Find an optional SSS/ILM map only when its image/node name is explicit."""
+    for node in nodes:
+        if getattr(node, "type", "") != 'TEX_IMAGE' or not getattr(node, "image", None):
+            continue
+        if getattr(node.image, "name", "") == excluded_image:
+            continue
+        text = " ".join((getattr(node, "name", ""),
+                         getattr(node, "label", ""),
+                         getattr(node.image, "name", ""))).lower()
+        if any(token in text for token in tokens):
+            return node
+    return None
+
+
+def _aerthas_base_sources(nodes, p25d_node, base_image_name=None, base_color=None):
+    """Resolve the original albedo source, not the previous toon/shadow result."""
+    if base_image_name:
+        texture = next((node for node in nodes
+                        if getattr(node, "type", "") == 'TEX_IMAGE'
+                        and getattr(node, "image", None)
+                        and node.image.name == base_image_name), None)
+        if texture is not None:
+            return (texture.outputs.get('Color'), texture.outputs.get('Alpha'),
+                    base_color)
+
+    base_input = p25d_node.inputs.get('Base Color') if p25d_node else None
+    if base_input is not None:
+        current_links = list(getattr(base_input, "links", ()))
+        if current_links:
+            source_node = current_links[0].from_node
+            source_socket = current_links[0].from_socket
+            if getattr(source_node, "name", "") == AERTHAS_XRD_NODE_NAME:
+                old_base = source_node.inputs.get('Base')
+                old_links = list(getattr(old_base, "links", ())) if old_base else []
+                if old_links:
+                    source_node = old_links[0].from_node
+                    source_socket = old_links[0].from_socket
+                elif old_base is not None:
+                    base_color = tuple(old_base.default_value[:3])
+                    source_node = None
+            elif getattr(source_node, "name", "") == "DA_CelMix":
+                # Step 3's B input is the unshaded original albedo. Do not feed
+                # the old Ensō band result back into the Aerthas shader.
+                original = source_node.inputs[7] if len(source_node.inputs) > 7 else None
+                original_links = list(getattr(original, "links", ())) if original else []
+                if original_links:
+                    source_node = original_links[0].from_node
+                    source_socket = original_links[0].from_socket
+                elif original is not None:
+                    base_color = tuple(original.default_value[:3])
+                    source_node = None
+
+            if source_node is not None:
+                alpha = (source_node.outputs.get('Alpha')
+                         if getattr(source_node, "type", "") == 'TEX_IMAGE'
+                         else None)
+                return source_socket, alpha, base_color
+
+        try:
+            if base_color is None:
+                base_color = tuple(base_input.default_value[:3])
+        except Exception:
+            pass
+    return None, None, base_color
+
+
+def _wire_aerthas_xrd_to_painterly(nodes, links, p25d_node, group,
+                                  base_image_name=None, base_color=None):
+    """Use Aerthas' Xrd surface group as Painterly's texture-preserving Base Color."""
+    if p25d_node is None or group is None:
+        return False, "Painterly or Aerthas node group is missing"
+
+    painterly_base = p25d_node.inputs.get('Base Color')
+    group_output = group.outputs.get('Color') if hasattr(group.outputs, 'get') else None
+    if group_output is None and len(getattr(group, "outputs", ())):
+        group_output = group.outputs[0]
+    if painterly_base is None or group_output is None:
+        return False, "required Base Color/Color sockets are missing"
+
+    color_source, alpha_source, fallback_color = _aerthas_base_sources(
+        nodes, p25d_node, base_image_name, base_color)
+    excluded_albedo = base_image_name
+    if not excluded_albedo:
+        source_node = getattr(color_source, "node", None)
+        source_image = getattr(source_node, "image", None)
+        excluded_albedo = getattr(source_image, "name", None)
+    aerthas_node = nodes.get(AERTHAS_XRD_NODE_NAME)
+    if aerthas_node is None or getattr(aerthas_node, "node_tree", None) != group:
+        if aerthas_node is not None:
+            try:
+                nodes.remove(aerthas_node)
+            except Exception as e:
+                return False, f"could not replace the previous Aerthas node: {e}"
+        aerthas_node = nodes.new('ShaderNodeGroup')
+        aerthas_node.name = AERTHAS_XRD_NODE_NAME
+        aerthas_node.label = "Aerthas Xrd Surface Shader"
+        aerthas_node.node_tree = group
+
+    aerthas_node.location = (p25d_node.location.x - 360,
+                              p25d_node.location.y)
+    aerthas_base = aerthas_node.inputs.get('Base')
+    if aerthas_base is None:
+        return False, "Aerthas Xrd group has no Base input"
+    for old_link in list(getattr(aerthas_base, "links", ())):
+        links.remove(old_link)
+    if color_source is not None:
+        links.new(color_source, aerthas_base)
+    else:
+        try:
+            rgba = tuple(fallback_color[:3]) if fallback_color is not None else (0.8, 0.8, 0.8)
+            aerthas_base.default_value = (*rgba, 1.0)
+        except Exception:
+            aerthas_base.default_value = (0.8, 0.8, 0.8, 1.0)
+
+    base_alpha = aerthas_node.inputs.get('Base Alpha')
+    if base_alpha is not None:
+        for old_link in list(getattr(base_alpha, "links", ())):
+            links.remove(old_link)
+        if alpha_source is not None:
+            links.new(alpha_source, base_alpha)
+        else:
+            try:
+                base_alpha.default_value = 1.0
+            except Exception:
+                pass
+
+    # Reuse explicitly named auxiliary maps if the character already has them.
+    # Otherwise leave Aerthas' neutral source defaults; no hand-painted maps are
+    # required and no original image/color-space setting is modified.
+    for socket_name, alpha_name, tokens in (
+        ('SSS', 'SSS Alpha', ('sss', 'subsurface')),
+        ('ILM Linear', 'ILM Alpha', ('ilm',)),
+    ):
+        image_node = _aerthas_texture_node(
+            nodes, tokens, excluded_image=excluded_albedo)
+        image_color = image_node.outputs.get('Color') if image_node else None
+        image_alpha = image_node.outputs.get('Alpha') if image_node else None
+        input_socket = aerthas_node.inputs.get(socket_name)
+        if input_socket is not None and image_color is not None:
+            for old_link in list(getattr(input_socket, "links", ())):
+                links.remove(old_link)
+            links.new(image_color, input_socket)
+        alpha_socket = aerthas_node.inputs.get(alpha_name)
+        if alpha_socket is not None and image_alpha is not None:
+            for old_link in list(getattr(alpha_socket, "links", ())):
+                links.remove(old_link)
+            links.new(image_alpha, alpha_socket)
+
+    for old_link in list(getattr(painterly_base, "links", ())):
+        links.remove(old_link)
+    links.new(group_output, painterly_base)
+    return True, ""
+
+
+def _restore_aerthas_base_color(nodes, links, p25d_node):
+    """Remove our Xrd wrapper and restore its original albedo into Painterly."""
+    aerthas_node = nodes.get(AERTHAS_XRD_NODE_NAME)
+    painterly_base = p25d_node.inputs.get('Base Color') if p25d_node else None
+    if aerthas_node is None or painterly_base is None:
+        return False
+
+    aerthas_base = aerthas_node.inputs.get('Base')
+    source_links = list(getattr(aerthas_base, "links", ())) if aerthas_base else []
+    source = source_links[0].from_socket if source_links else None
+    fallback = None
+    if aerthas_base is not None and source is None:
+        try:
+            fallback = tuple(aerthas_base.default_value)
+        except Exception:
+            pass
+
+    for old_link in list(getattr(painterly_base, "links", ())):
+        links.remove(old_link)
+    if source is not None:
+        links.new(source, painterly_base)
+    elif fallback is not None:
+        try:
+            painterly_base.default_value = fallback
+        except Exception:
+            pass
+    try:
+        nodes.remove(aerthas_node)
+    except Exception:
+        pass
+    return True
+
+
 class DA_OT_Painterly(Operator):
     bl_idname  = "da.painterly"
     bl_label   = "5 — Apply Painterly"
@@ -1401,28 +1684,38 @@ class DA_OT_Painterly(Operator):
 
     shadow_style: EnumProperty(
         name="Shadow Style",
+        description=("Choose the shadow treatment. The Aerthas Xrd option loads its "
+                     "surface shader and uses Painterly Anime Cel + Clean Product."),
         items=[
-            ('NONE',       "None — keep as-is",  ""),
-            ('GG_HARD',    "GG Hard",             ""),
-            ('SOFT_ANIME', "Soft Anime",          ""),
-            ('SKIN',       "Subsurface Skin",     ""),
-            ('METAL',      "Metal",               ""),
-            ('FABRIC',     "Fabric",              ""),
-            ('FLAT',       "Flat",                ""),
+            ('NONE',        "None — keep as-is",                 ""),
+            ('AERTHAS_XRD', "GG-style — Aerthas Xrd shader",      "Apply the Xrd node group to selected materials"),
+            ('GG_HARD',     "GG Hard",                            ""),
+            ('SOFT_ANIME',  "Soft Anime",                         ""),
+            ('SKIN',        "Subsurface Skin",                    ""),
+            ('METAL',       "Metal",                              ""),
+            ('FABRIC',      "Fabric",                             ""),
+            ('FLAT',        "Flat",                               ""),
         ],
         default='NONE',
     )
 
     def invoke(self, context, event):
-        return context.window_manager.invoke_props_dialog(self, width=340)
+        return context.window_manager.invoke_props_dialog(self, width=380)
 
     def draw(self, context):
         layout = self.layout
-        layout.prop(self, "preset")
-        layout.prop(self, "medium")
+        layout.prop(self, "shadow_style")
+        if self.shadow_style == 'AERTHAS_XRD':
+            box = layout.box()
+            box.label(text="Uses Aerthas Xrd surface shading.", icon='SHADING_RENDERED')
+            box.label(text="Painterly: Anime Cel + Clean / Product + flat surface shadows.")
+            box.label(text="Only selected materials get the Aerthas shader.")
+            box.label(text="Painterly medium/preset/shadows stay scene-wide.")
+        else:
+            layout.prop(self, "preset")
+            layout.prop(self, "medium")
         layout.separator()
         layout.prop(self, "selected_only")
-        layout.prop(self, "shadow_style")
         layout.separator()
         layout.prop(self, "apply_post")
         if self.apply_post:
@@ -1444,6 +1737,15 @@ class DA_OT_Painterly(Operator):
                 "No mesh objects selected." if self.selected_only
                 else "No mesh objects in the scene.")
             return {'CANCELLED'}
+
+        use_aerthas_xrd = self.shadow_style == 'AERTHAS_XRD'
+        aerthas_group = None
+        if use_aerthas_xrd:
+            try:
+                aerthas_group = _load_aerthas_xrd_group()
+            except Exception as e:
+                self.report({'ERROR'}, f"Aerthas Xrd shader could not be loaded: {e}")
+                return {'CANCELLED'}
 
         # Per-character medium, expressed ONLY as object-override properties.
         #
@@ -1495,6 +1797,12 @@ class DA_OT_Painterly(Operator):
         # what made Step 5 apply something the user never picked.
         p25d_medium_key = medium_map.get(self.medium)
         p25d_preset_key = preset_map.get(self.preset)
+        if use_aerthas_xrd:
+            # The source group supplies the hard surface bands. Painterly's
+            # Anime/Clean settings keep its own material treatment restrained;
+            # its flat shadow profile avoids stacking a second banded shader.
+            p25d_medium_key = 'ANIME'
+            p25d_preset_key = 'CLEAN'
 
         # ── Step 1: Snapshot ALL scene.p25d values ───────────────────────────
         _SKIP = {'rna_type', 'key_light', 'light_scale', 'stroke_phase',
@@ -1514,6 +1822,7 @@ class DA_OT_Painterly(Operator):
         saved_medium        = p25d_scene.medium
         saved_preset        = p25d_scene.preset
         saved_only_selected = p25d_scene.only_selected
+        saved_outline_enable = getattr(p25d_scene, 'outline_enable', None)
 
         # ── Step 2: Select only target meshes ────────────────────────────────
         for o in bpy.context.scene.objects:
@@ -1555,6 +1864,19 @@ class DA_OT_Painterly(Operator):
 
         done = 0
         enso_linked = 0
+        aerthas_linked = 0
+        aerthas_layers_created = 0
+        aerthas_errors = []
+        aerthas_vertex_failures = set()
+        if use_aerthas_xrd:
+            for obj in objects:
+                layer_created, layer_error = _ensure_aerthas_vertex_layer(obj)
+                if layer_error:
+                    aerthas_vertex_failures.add(obj.name)
+                    aerthas_errors.append(f"{obj.name}: Col layer: {layer_error}")
+                elif layer_created:
+                    aerthas_layers_created += 1
+
         failed = []
         for obj in objects:
             for slot in obj.material_slots:
@@ -1568,11 +1890,28 @@ class DA_OT_Painterly(Operator):
                     (n for n in mat.node_tree.nodes if n.type == 'GROUP'
                      and n.node_tree and 'P25D Toon' in n.node_tree.name), None)
                 if existing:
-                    # Existing Painterly materials may predate the Ensō color fix.
-                    # Reconnect Steps 3–4 without rebuilding their node tree.
-                    if _wire_enso_mix_to_painterly(
-                            mat.node_tree.nodes, mat.node_tree.links, existing):
-                        enso_linked += 1
+                    # Re-use the existing material tree. The Aerthas profile
+                    # replaces only Painterly's Base Color source; it does not
+                    # touch outline materials or the compositor.
+                    if use_aerthas_xrd:
+                        if aerthas_group is None:
+                            pass  # error already recorded; retain current color path
+                        elif obj.name in aerthas_vertex_failures:
+                            pass  # don't feed an empty/missing Col layer to Xrd
+                        else:
+                            ok, error = _wire_aerthas_xrd_to_painterly(
+                                mat.node_tree.nodes, mat.node_tree.links, existing,
+                                aerthas_group)
+                            if ok:
+                                aerthas_linked += 1
+                            else:
+                                aerthas_errors.append(f"{mat.name}: {error}")
+                    else:
+                        _restore_aerthas_base_color(
+                            mat.node_tree.nodes, mat.node_tree.links, existing)
+                        if _wire_enso_mix_to_painterly(
+                                mat.node_tree.nodes, mat.node_tree.links, existing):
+                            enso_linked += 1
                     done += 1
                     continue
 
@@ -1624,9 +1963,23 @@ class DA_OT_Painterly(Operator):
                             links.remove(lnk)
                         base_input.default_value = (*base_color, 1.0)
 
-                # Step 3/4's Ensō-lit color must feed Painterly's Base Color;
-                # otherwise the connected nodes are present but visually inert.
-                if _wire_enso_mix_to_painterly(nodes, links, p25d_node):
+                if use_aerthas_xrd:
+                    if aerthas_group is None:
+                        pass  # source path failed; keep the recovered base texture
+                    elif obj.name in aerthas_vertex_failures:
+                        pass  # preserve the current shader rather than use an empty Col
+                    else:
+                        ok, error = _wire_aerthas_xrd_to_painterly(
+                            nodes, links, p25d_node, aerthas_group,
+                            base_image_name=base_image_name,
+                            base_color=base_color)
+                        if ok:
+                            aerthas_linked += 1
+                        else:
+                            aerthas_errors.append(f"{mat.name}: {error}")
+                elif _wire_enso_mix_to_painterly(nodes, links, p25d_node):
+                    # Step 3/4's Ensō-lit color must reach Painterly's Base
+                    # Color; connected nodes alone have no visible effect.
                     enso_linked += 1
 
                 links.new(p25d_node.outputs[0], output.inputs['Surface'])
@@ -1634,6 +1987,10 @@ class DA_OT_Painterly(Operator):
 
         if failed:
             self.report({'WARNING'}, "Painterly skipped: " + "; ".join(failed[:3]))
+        if aerthas_errors:
+            self.report({'WARNING'},
+                        "Aerthas Xrd shader was not applied everywhere: "
+                        + "; ".join(aerthas_errors[:3]))
 
         # Clean up v3.4 residue: that version pointed materials at per-object
         # copies called "P25D Toon_<object>". The copies are harmless (their
@@ -1817,10 +2174,11 @@ class DA_OT_Painterly(Operator):
         # behaviour of a scene-wide medium, and it is why "per-character medium"
         # cannot be real. Say so rather than faking it.
         p25d_scene.only_selected = saved_only_selected
-        try:
-            p25d_scene.outline_enable = True
-        except Exception:
-            pass
+        if saved_outline_enable is not None:
+            try:
+                p25d_scene.outline_enable = saved_outline_enable
+            except Exception:
+                pass
 
         # Only re-apply the preset if the user actually picked one. We do NOT
         # restore it, for the same reason as the medium.
@@ -1918,9 +2276,21 @@ class DA_OT_Painterly(Operator):
             f"Look = scene.p25d.{p25d_scene.medium}/{p25d_scene.preset} "
             f"(stroke_strength {getattr(p25d_scene, 'stroke_strength', '?')}).",
         ]
-        parts.append(
-            f"Ensō color wired into Painterly Base Color on {enso_linked} material(s).")
-        if self.shadow_style != 'NONE':
+        if use_aerthas_xrd:
+            parts.append(
+                f"Aerthas Xrd shader wired into Painterly Base Color on "
+                f"{aerthas_linked} material(s).")
+            parts.append(
+                f"Added a neutral white Col layer on {aerthas_layers_created} mesh(es) "
+                "that had no Col data; existing Col data was preserved.")
+            if shadow_applied:
+                parts.append(
+                    f"Painterly's own shadow/rim contribution was neutralized on "
+                    f"{shadow_applied} scene setting(s); Aerthas supplies the surface bands.")
+        else:
+            parts.append(
+                f"Ensō color wired into Painterly Base Color on {enso_linked} material(s).")
+        if self.shadow_style != 'NONE' and not use_aerthas_xrd:
             parts.append(
                 f"Shadow {self.shadow_style}: {shadow_applied} scene setting(s) set"
                 + (f", {len(shadow_missing)} not on this build" if shadow_missing else "")

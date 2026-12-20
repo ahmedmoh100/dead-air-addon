@@ -42,7 +42,7 @@ for field in ("addon_version", "blender_version", "scene_p25d",
 
 # version stamp so we can tell builds apart
 m = ast.literal_eval(ast.unparse(tree.body[0].value)) if False else None
-chk("bl_info version bumped to 5.5", '"version": (5, 5)' in src)
+chk("bl_info version bumped to 5.6", '"version": (5, 6)' in src)
 
 w = max(len(n) for _, n in res)
 bad = 0
