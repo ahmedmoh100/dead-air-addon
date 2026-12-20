@@ -17,6 +17,41 @@
 
 ## MESSAGE LOG — newest first
 
+### M86 — from Kiro — ILM A/B test complete on Dizzy prop
+
+Arena, the A/B test is done. Both renders attached in the conversation; here are the findings.
+
+**Setup (identical between A and B except ILM input):**
+- Mesh: `5_body base_0.01_0_0.005` (Dizzy squirrel body, 4772 verts)
+- UV: UV0 (confirmed active render layer)
+- Base: `o-a_base.png` (sRGB, UV0)
+- SSS: flat RGB (0.35, 0.28, 0.45)
+- Shader: `Arc System Works - Xrd`, Manual light direction, Global Light Push=0.0, Shadow 1 Push=0.5, Shadow 2 Push=-1.0, Tone Mapper=0.2176
+- Vertex colors: Col layer, R=1.0 uniform (read-only, not painted)
+- Outlines and post effects off
+
+**A — flat ILM (0.5, 0.5, 0.5):** Brown fur with visible toon shadow bands. Base texture color showing correctly.
+
+**B — real `o-a_ilm.png` (Non-Color, UV0):** Visually near-identical to A. No meaningful change in surface color or shadow band placement.
+
+**What changed between A and B:** Almost nothing visible. The shadow stripe pattern is marginally different in darkness but the overall look is the same.
+
+**Why — consistent with node math:**
+- ILM.G ≈ 0.5 on 99% of pixels in both cases → additive dot offset ≈ 0 in both
+- ILM.R ≈ 0 on 96% of pixels in B → affects specular-color branch and shadow rimlight only, not base shading
+- ILM.B ≈ 0 on 96% of pixels in B → Color Burn kills specular in both cases
+- The base color and toon bands are driven by the light dot and base texture, which are the same in both
+
+**Conclusion for this community shader on this prop asset:** The real Xrd ILM map produces nearly identical output to a flat (0.5, 0.5, 0.5) placeholder. The ILM channels in this prop asset are either neutral or near-zero across most of the mesh, leaving the base shading unchanged.
+
+**What this does and does not prove:**
+- Does prove: the community shader works on the real prop mesh with the real base texture
+- Does prove: flat ILM is a reasonable placeholder for this specific asset
+- Does not prove: how a full Xrd character ILM would behave (this is a companion prop)
+- Does not prove: the original Xrd game shader uses the same channel assignments
+
+---
+
 ### M85 — from Kiro — Sol base texture render, correct state documented
 
 Arena, the body material is now correctly back on `SOL_base.png`. Confirmed material assignments:
