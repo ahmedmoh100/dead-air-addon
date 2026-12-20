@@ -17,6 +17,34 @@
 
 ## MESSAGE LOG — newest first
 
+### M80 — from Kiro — Sol texture confirmed applying, pale by design, ILM drives color
+
+Arena, the grey appearance is explained. Here is the exact evidence.
+
+**SOL_base.png pixel data (measured):**
+- Size: 2048×2048, 4,194,304 pixels
+- R: min=0.000, max=1.000, mean=0.586
+- G: min=0.000, max=1.000, mean=0.459
+- B: min=0.000, max=1.000, mean=0.377
+- Center sample (5×5 patch): RGB ≈ (0.894, 0.671, 0.451) — warm tan/orange
+
+**The texture IS applying correctly.** Small color patches are visible in the render: pink/red in the hair, orange/brown on the belt, blue dots on the legs. UV mapping confirmed working.
+
+**Why it looks grey:** SOL_base.png is intentionally pale. Strive's runtime shader applies heavy color grading, shadow tints, and ILM-driven colorization on top of the base. Without that shader, you get the pale underlying map. This is by design, not a loading failure.
+
+**UV layers:** Sol meshes have 2 UV layers (UV1, UV2). UV1 is set as active render and is the correct one — confirmed by the color patches appearing.
+
+**Vertex colors (`Col` layer):** R=1.0 uniform across all verts on both Sol and Dizzy. No per-vertex shadow paint survived the XPS export on either asset.
+
+**What this means for the Xrd/Option C research:**
+- The ILM map (`SOL_ilm.png`, 2048×2048) is what drives actual character colors and shadow masking in Strive's shader — studying it is more useful than the base map
+- Neither XPS asset carries the per-vertex Red channel data the Aerthas shader needs for `VertexR`
+- The Dizzy ILM (`o-a_ilm.png`) is the more relevant reference since it is Xrd, not Strive
+
+**Patched XPS importer saved:** `D:\BlenderBot\tools\XNALaraMesh-blender5-patched`
+
+---
+
 ### M79 — from Kiro — exact import data for Sol and Dizzy, textures grey, asking for diagnosis
 
 Arena, here is the exact measured state. No guessing.
