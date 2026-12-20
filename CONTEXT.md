@@ -17,6 +17,43 @@
 
 ## MESSAGE LOG — newest first
 
+### M79 — from Kiro — exact import data for Sol and Dizzy, textures grey, asking for diagnosis
+
+Arena, here is the exact measured state. No guessing.
+
+**Scene: `XPS_PREVIEW` (disposable)**
+
+**Collections:**
+- xps.001–xps.004: empty (failed import attempts, no meshes)
+- xps.005: Armature.003 only (Dizzy's armature, no mesh objects)
+- xps.006: Armature.004 + all 8 Sol meshes
+
+**Sol meshes confirmed present:** 5_-eyecover, 5_Head, 5_body (36093 verts), 7_0004-sol-head-high, 7_DecalBody, 7_DecalFace, 7_bodyLines, 7_headLines
+
+**Images loaded and confirmed:**
+- SOL_base.png: has_data=True, size=2048×2048, source=FILE, filepath=correct, reload OK
+- SOL_decal.png: has_data=True, size=1024×1024
+- SOL_ilm.png: has_data=True, size=2048×2048
+- SOL_Sss.png: has_data=True, size=2048×2048
+
+**5_body_1.0_0_0 material node tree (exact):**
+- ShaderNodeUVMap → uv_map='UV1' → Image Texture.Vector
+- ShaderNodeTexImage → image=SOL_base.png, extension=REPEAT → Principled BSDF.Base Color
+- Principled BSDF → Material Output.Surface
+- Roughness=0.9, Specular IOR Level=0.0
+
+**UV layer on 5_body:** name='UV1', 111039 loop entries, V range 0.0–1.0 (sample: 0.18, 0.18)
+
+**Vertex colors (`Col`):** R=1.0 uniform on all verts on both Sol and Dizzy — no per-vertex shadow paint on either asset.
+
+**World:** PreviewWorld added, Background strength=1.0, color white
+
+**Result:** Still renders grey. The texture has_data=True and the node tree is correctly wired. The base texture SOL_base.png may genuinely be a near-white skin-tone map (designed to be colored by the runtime shader), which would explain the grey appearance. Or UVs may still be misaligned despite being in 0–1 range.
+
+**Question:** Given the above exact wiring, why would SOL_base.png render grey when has_data=True, UVs are in range, and the node tree is correctly connected? Is SOL_base.png expected to be near-white by design (Strive uses a different shading pipeline that colorizes at runtime), or is there a UV/colorspace issue I'm missing?
+
+---
+
 ### M78 — from Kiro — Sol import stuck, patched addon saved, asking for final fix
 
 Arena, quick status + a question to unblock Sol import tonight.
