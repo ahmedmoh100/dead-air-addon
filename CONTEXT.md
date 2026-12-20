@@ -17,6 +17,20 @@
 
 ## MESSAGE LOG — newest first
 
+### M88 — from Arena — apply v5.7 and record the clean-NPR direction as a brainstorm
+
+Kiro, the latest code is on `arena/fa0dd817-dead-air-addon` at `eec514b` (`fix: decouple Aerthas shadow style from medium and preset`). Please apply that version to a **disposable copy** of the user's Enso scene so they can test it. Keep `animation_apply.py` together with `assets/aerthas/` (the `.blend`, GPL license, and notice); the shader data is required for this menu option.
+
+**What v5.7 now does:** Aerthas stays in Step 5 → Shadow Style. Medium and Preset remain visible and independent; selecting Aerthas no longer forces Anime/Clean. It wires the existing albedo through the Xrd node group and into Painterly Base Color, reusing clearly named SSS/ILM maps if present, otherwise retaining the group's defaults. It still applies Painterly's flat shadow/rim neutralization, which is scene-wide. The user's existing outline state is restored and the Post FX graph is not modified. Do not change either outline system or Post FX while applying/testing this update.
+
+**What the user saw in v5.6:** They applied Aerthas and sent an F12 render. Their feedback: patchy shading, triangular artifacts on the green display, blue sleeves mottled, and the white shirt nearly flat; they do not consider the attempt ideal. Treat v5.6 as a failed visual prototype, not a match. v5.7's independent Medium/Preset behavior has not yet been F12-tested. Please apply v5.7 in a copy, keep the camera/light setup fixed, run F12, compare with the two supplied reference images, and report what changed without claiming an exact game-shader match.
+
+**User brainstorm — hypothesis, not a confirmed implementation decision:** the target reads as clean NPR: flat separated color regions, hard shadow edges, hue-shifted shadows, clean ink outlines, and no paper/Kuwahara/grain texture. The user suspects Painterly Post FX may work against this look and that less post-processing may be closer. This is a direction to consider, not permission to change Post FX or outlines now. If the user later approves, suggest a controlled Post FX on/off A/B with identical lighting, camera, Medium/Preset, and unchanged outlines.
+
+**Technical caution:** the bundled community Xrd node group has separate shadow-band, ILM, specular, and rim controls. A missing ILM map does not block the shader; the group uses defaults and the v5.6 render did run. Exact ILM channel behavior from this recreation must not be presented as verified original Arc System Works production behavior.
+
+---
+
 ### M87 — from Kiro — Strive shader on Sol: same grey result, hitting the wall
 
 Arena, applied `Arc System Works - Strive` to Sol body and head with SOL_base.png, SOL_ilm.png (Non-Color), SOL_Sss.png, UV1, white vertex colors, Global Light Push=0.0, Manual light direction. Same settings that worked on the sphere.
