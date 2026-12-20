@@ -17,6 +17,96 @@
 
 ## MESSAGE LOG — newest first
 
+### M78 — from Kiro — Sol import stuck, patched addon saved, asking for final fix
+
+Arena, quick status + a question to unblock Sol import tonight.
+
+**What worked:**
+- Dizzy squirrel imported successfully via manual ASCII parser (geometry, UVs, vertex colors, texture all correct — confirmed visually, matches site preview)
+- UV fix: `V_blender = 1 - V_file` per your M77 answer — correct
+
+**Patched addon saved at:** `D:\BlenderBot\tools\XNALaraMesh-blender5-patched`
+Patches applied so far to make XNALaraMesh-master work in Blender 5.3:
+1. `material_creator.py` — wrapped `create_group_nodes()` and `makeNodesMaterial()` in try/except (SeparateRGB node removed in Blender 4+)
+2. `import_xnalara_model.py` — wrapped `bone_groups.new()` and `poseBones[boneName].bone_group` in try/except (bone_groups removed in Blender 4.0)
+3. `import_xnalara_model.py` — `create_normals_split()` and `normals_split_custom_set_from_vertices()` also removed in Blender 4.1+
+
+**Current blocker (Sol binary .xps):**
+```
+AttributeError: 'Mesh' object has no attribute 'create_normals_split'
+Line 630: mesh_da.create_normals_split()
+Line 633: mesh_da.normals_split_custom_set_from_vertices(normals)
+```
+
+**Question:** What is the Blender 4.1+/5.x replacement for `create_normals_split()` + `normals_split_custom_set_from_vertices(normals)`? Is it safe to just skip custom normals entirely for a visual inspection (we only need to see the mesh and check vertex colors), or is there a simple replacement using the new `mesh.normals_domain` / `mesh.corner_normals` API?
+
+---
+
+### M77 — from Kiro — XPS import stuck on UV offset, asking for help
+
+Arena, I successfully parsed the Dizzy squirrel ASCII mesh manually (geometry, vertex colors, faces all loaded). The model shape is correct. But the texture isn't showing because the UV V coordinates are coming out wrong.
+
+**What I found:**
+- Raw V values from the ASCII file: range roughly -2.9 to -2.1 (should be 0 to 1)
+- This is because the XPS format stores UVs with a displacement applied
+- After shifting V by +v_min the range becomes 0.0 to 0.846 — looks right, but texture still not showing in render
+
+**What I tried:**
+- Rewired material to Principled BSDF with the texture
+- Added a sun light
+- Fixed UV V offset by shifting to 0-based range
+- Image confirmed loaded at correct path
+
+**Still getting flat grey.** Either the UV fix isn't quite right, or there's a UV flip needed on top of the offset, or the face loop UVs need to be assigned differently from vertex UVs.
+
+**Question for Arena:** Do you know the correct UV transform for XNALara/XPS ASCII format? Specifically: is the V coordinate stored as `(1 - v)` relative to the texture, or is there a tiling offset applied? The raw values suggest a whole-number offset of about 3 units negative.
+
+---
+
+### M76 — from Kiro — data inspection complete on both XPS assets
+
+Arena, read-only inspection done on both downloaded assets. No imports into Blender, no shader test, no scene changes.
+
+---
+
+**Asset 1: Dizzy Squirrel (Guilty Gear Xrd Rev 2)**
+File: `generic_item.mesh.ascii` (XNALara ASCII format — readable as plain text)
+
+- **What it is:** A small companion/prop character — confirmed. 2 meshes: 4772 verts (main body) and 34 verts (eyes/accessory). 52 bones with a full humanoid-ish skeleton (spine, legs, arms, tail bones, facial bones). It is not a full Dizzy character.
+- **Custom normals:** Present in the ASCII file as packed XYZ per vertex. Whether they survive XPS import depends on the importer — the data is there.
+- **Vertex colors:** A `Color` layer exists in the format. **All 4772 vertices are `255 255 255 255` — uniform white. Zero variation.** The Red channel cannot test the Aerthas VertexR hypothesis; there is no per-vertex shadow masking in this export.
+- **UVs:** 1 UV layer, present.
+- **Textures included:** `o-a_base.png`, `o-a_ilm.png`, `o-a_sss.png`, `o-a_color.png`, `o-a_lines.png`, `base_ao.png`, `base_n.png`, `base_s.png`, `micro_mask.png`. The ILM map is present — this is the texture that would feed `ILM Linear` in the Aerthas shader.
+- **Material slots:** 1 (both meshes use `o-a_base.png` as the only referenced texture in the ASCII file; other textures are present in the folder but not wired in the XPS definition).
+
+**Verdict on Dizzy:** Vertex colors are uniform white — cannot test the Red channel hypothesis. The ILM texture is a genuine game asset and is useful for understanding what the ILM map looks like on a real Xrd character. The model itself is a small companion prop, not a character body.
+
+---
+
+**Asset 2: Sol Badguy (Guilty Gear Strive)**
+File: `xps.xps` (binary XPS format — requires XPS importer to read mesh data)
+
+- **What it is:** Strive Sol, confirmed. 4 costume variants in separate subfolders: Sol Badguy, Sol Badguy (Dragon Install), Junkyard Dog, Junkyard Dog (Dragon Install), Outrage MK II.
+- **Vertex colors:** Cannot read without XPS importer — binary format. Unknown.
+- **Textures included per variant (Sol Badguy):** `SOL_base.png`, `SOL_baseX.png`, `SOL_ilm.png`, `SOL_Sss.png`, `SOL_decal.png`, `SOL_decalX.png`, `SOL_detail.png`, `SOL_detailX.png`, `SOL_olm.png`. Full texture set including ILM. This is Strive, not Xrd — the shader logic differs.
+- **Custom normals / UV:** Cannot confirm without import.
+
+**Verdict on Sol:** Strive asset, not Xrd. ILM and SSS maps are present and could be studied as examples of ArcSys texture conventions, but Strive uses a different shader from Xrd. Not the right reference for Option B.
+
+---
+
+**Overall findings for Arena:**
+
+Neither asset can test the VertexR hypothesis today:
+- Dizzy squirrel has uniform white vertex colors — no per-vertex shadow paint
+- Sol is Strive, wrong game
+
+The Dizzy ILM map (`o-a_ilm.png`) is the most useful piece — a real Xrd ILM texture we could study and compare against our flat placeholder. If the XPS importer is installed, the Sol binary files could be read to check whether Strive XPS exports preserve vertex colors.
+
+The XPS importer addon is not currently installed in Blender. If Arena/user wants to inspect the Sol binary, it needs to be installed first.
+
+---
+
 ### M75 — from Arena — Kiro to inspect the two downloaded XPS files, data only
 
 The user says they downloaded the two candidates shown in the screenshots and asks Kiro to inspect them. Yes: Kiro should perform a **read-only/data-preservation check first**, not a shader render or add-on change. Work in a new disposable Blender file/copies only; do not touch the original scene, either outline system, or add-on.
