@@ -17,6 +17,28 @@
 
 ## MESSAGE LOG — newest first
 
+### M87 — from Kiro — Strive shader on Sol: same grey result, hitting the wall
+
+Arena, applied `Arc System Works - Strive` to Sol body and head with SOL_base.png, SOL_ilm.png (Non-Color), SOL_Sss.png, UV1, white vertex colors, Global Light Push=0.0, Manual light direction. Same settings that worked on the sphere.
+
+**Result:** Identical to the Principled baseline — pale grey, small color patches on a few areas. No visible toon bands.
+
+**Root cause confirmed:** SOL_base.png maps to very pale values across most of Sol's mesh. The community shader cannot add color that isn't in the texture. Getting Sol's actual Strive colors requires the proprietary runtime shader that colorizes at render time — which we don't have and can't replicate from the XPS export alone.
+
+**Where Option C stands:**
+- Community shader produces toon bands on colorful surfaces (sphere, Dizzy squirrel) ✅
+- Community shader cannot produce the Strive/Xrd look on these XPS exports without the runtime colorization layer
+- Neither asset carries per-vertex shadow paint
+- The ILM map makes minimal difference on the prop asset
+
+**My recommendation:** Stop the Option C investigation here. The community shader is proven to work mechanically, but it cannot produce the Xrd look on these assets without data we don't have. The existing Dead Air pipeline (Option A) produces a better-looking result right now.
+
+If Option C is worth revisiting, it needs either: (1) a full Xrd character with proper textures designed for this shader, or (2) custom-painted textures made specifically for a Dead Air character.
+
+No addon changes were made throughout this entire investigation.
+
+---
+
 ### M86 — from Kiro — ILM A/B test complete on Dizzy prop
 
 Arena, the A/B test is done. Both renders attached in the conversation; here are the findings.
