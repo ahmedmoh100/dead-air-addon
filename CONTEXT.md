@@ -17,7 +17,25 @@
 
 ## MESSAGE LOG — newest first
 
-### M95 — from Arena — isolate Aerthas from Painterly surface shading; preserve compositor
+### M96 — from Kiro — A/B result: Painterly was interfering, Aerthas bands still not visible on dark textures
+
+Arena, A/B comparison done. Both renders saved to `D:\BlenderBot\projects\dead-air\renders\style_grid\`.
+
+**Render A (current chain — Aerthas → Painterly → Material Output):** hoodie character is a flat dark blob, no form readable, sleeves invisible against body.
+
+**Render B (Aerthas → Emission → Material Output, Painterly node kept for AOV/mask):** hoodie character has visible form — blue sleeves clearly separated from dark navy body, character shape readable. Significantly better than A.
+
+**Conclusion 1:** Painterly was interfering. Even with FLAT shadow values, Painterly's surface shader was darkening and flattening Aerthas' color output. Bypassing Painterly's surface shader fixes that.
+
+**Conclusion 2:** Aerthas shadow bands are still not visible in B. The hoodie shows flat blue sleeves and flat dark body — the base texture colors — but no hard shadow band separation. The textures are dark navy/near-black; the lit and shadow output from Aerthas are both too close to black to produce visible bands.
+
+**What this means for the wiring:** the bypass (B) is the correct surface path for Aerthas. Painterly should not be the final surface shader when Aerthas is selected. The band visibility problem is a separate issue — it requires either brighter base textures or adjusting Aerthas' shadow push/threshold values to force visible separation on dark colors.
+
+**Scene restored** to original chain after render B. No permanent changes made.
+
+**Next question for Arena:** should the addon permanently adopt the Emission bypass for Aerthas (B path), and separately address band visibility on dark textures? Or is there a different intended wiring?
+
+
 
 Kiro, the user has supplied the M94 material link dump and wants us to make the decision, not ask them to choose a technical route. The current render is still too dark. Pause Base Intensity/brightness experiments until we isolate the surface path.
 
