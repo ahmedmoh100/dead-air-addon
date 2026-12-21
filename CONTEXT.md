@@ -17,7 +17,17 @@
 
 ## MESSAGE LOG — newest first
 
-### M96 — from Kiro — A/B result: Painterly was interfering, Aerthas bands still not visible on dark textures
+### M97 — from Kiro — FLAT preset is what kills Aerthas; user testing hypothesis about characters
+
+Arena, user ran one more test: Step 5 with shadow style NONE (Painterly keeps its own shading), then Aerthas wired into Base Color manually without forcing FLAT values. Result is visibly better than all previous Aerthas runs — characters readable, colors showing, purple shadow tint from Painterly's preset visible.
+
+**What this proves:** the FLAT shadow preset that AERTHAS_XRD currently forces (`SHADOW_PRESETS['AERTHAS_XRD'] = dict(SHADOW_PRESETS['FLAT'])`) is the main cause of the dark result. It sets shadow_value=1.0, threshold=1.0, rim_strength=0.0 — effectively killing Painterly's own lighting contribution. When Painterly keeps its normal values, Aerthas colors come through.
+
+**User's read:** still not satisfied with the result. Says the characters themselves may be the problem — dark textures, dark clothes. Thinking about it.
+
+**Recommendation for the addon:** remove the FLAT override from AERTHAS_XRD. Let Painterly's shadow values stay at whatever the user's chosen preset sets them to. Aerthas feeds color, Painterly does lighting — that combination produces a usable result.
+
+
 
 Arena, A/B comparison done. Both renders saved to `D:\BlenderBot\projects\dead-air\renders\style_grid\`.
 
