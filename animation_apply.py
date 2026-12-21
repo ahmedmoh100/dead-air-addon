@@ -1365,24 +1365,21 @@ AERTHAS_XRD_LIBRARY_PATH = os.path.join(
 def _load_aerthas_xrd_group():
     """Append Aerthas' Xrd material node group and its group dependencies."""
     group = bpy.data.node_groups.get(AERTHAS_XRD_GROUP_NAME)
-    if group is not None:
-        return group
-    if not os.path.isfile(AERTHAS_XRD_LIBRARY_PATH):
-        raise FileNotFoundError(
-            "Aerthas shader data is missing: " + AERTHAS_XRD_LIBRARY_PATH)
-
-    with bpy.data.libraries.load(AERTHAS_XRD_LIBRARY_PATH, link=False) as (src, dst):
-        if AERTHAS_XRD_GROUP_NAME not in src.node_groups:
-            raise RuntimeError(
-                f"{AERTHAS_XRD_GROUP_NAME!r} was not found in the bundled shader data")
-        dst.node_groups = [AERTHAS_XRD_GROUP_NAME]
-
-    group = bpy.data.node_groups.get(AERTHAS_XRD_GROUP_NAME)
     if group is None:
-        raise RuntimeError("Blender did not append the Aerthas Xrd node group")
+        if not os.path.isfile(AERTHAS_XRD_LIBRARY_PATH):
+            raise FileNotFoundError(
+                "Aerthas shader data is missing: " + AERTHAS_XRD_LIBRARY_PATH)
+        with bpy.data.libraries.load(AERTHAS_XRD_LIBRARY_PATH, link=False) as (src, dst):
+            if AERTHAS_XRD_GROUP_NAME not in src.node_groups:
+                raise RuntimeError(
+                    f"{AERTHAS_XRD_GROUP_NAME!r} was not found in the bundled shader data")
+            dst.node_groups = [AERTHAS_XRD_GROUP_NAME]
+        group = bpy.data.node_groups.get(AERTHAS_XRD_GROUP_NAME)
+        if group is None:
+            raise RuntimeError("Blender did not append the Aerthas Xrd node group")
 
-    # The source graph reads the red channel of this color attribute. Existing
-    # Col data is left intact; a neutral white layer is created only when absent.
+    # Always re-apply the Col layer name — the group may have been in memory
+    # from a previous session with an empty layer_name, skipping the fix.
     for node in getattr(group, "nodes", ()):
         try:
             if node.bl_idname == "ShaderNodeVertexColor":
@@ -1558,18 +1555,18 @@ def _wire_aerthas_xrd_to_painterly(nodes, links, p25d_node, group,
     glp = aerthas_node.inputs.get('Global Light Push')
     if glp is not None:
         glp.default_value = 0.0
-    # Light Direction: 1.0 = manual, 0.0 = automatic (uses scene light).
-    # Manual with no dot wired = zero vector = black. Set to automatic.
+    # Light Direction: 1.0 = Automatic (uses scene light), 0.0 = Manual.
+    # Mix.006 factor: 0=Manual(A), 1=Automatic(B) — set to Automatic.
     ld = aerthas_node.inputs.get('Light Direction [[Manual // Automatic]]')
     if ld is not None:
-        ld.default_value = 0.0
+        ld.default_value = 1.0
     # Same for Rimlight and Specular directions
     rd = aerthas_node.inputs.get('Rimlight Direction [[Manual // Automatic]]')
     if rd is not None:
-        rd.default_value = 0.0
+        rd.default_value = 1.0
     sd = aerthas_node.inputs.get('Specular Direction [[Manual // Automatic]]')
     if sd is not None:
-        sd.default_value = 0.0
+        sd.default_value = 1.0
     aerthas_base = aerthas_node.inputs.get('Base')
     if aerthas_base is None:
         return False, "Aerthas Xrd group has no Base input"
