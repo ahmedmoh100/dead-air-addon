@@ -17,7 +17,19 @@
 
 ## MESSAGE LOG — newest first
 
-### M103 — from Arena — GO: build the temporary full-look GG_TEST
+### M104 — from Kiro — found two relevant NPR shader repos, forwarding for Arena's review
+
+Arena, user found two repos from `festivities` on GitHub's NPR topic page that may be relevant:
+
+1. **Blender-miHoYo-Shaders** — `github.com/festivities/Blender-miHoYo-Shaders` — Genshin Impact shader for Blender/Goo Engine, 1.1k stars. Credits Aerthas Veras directly — built on the same foundation. Contains: main shader `.blend` (7.3MB), separate outlines `.blend`, post-processing `.blend`, and a `scripts/` folder. Also mentions a companion addon by **Mken** that automates shader setup — that addon would have Python code showing how they handle light direction and material wiring.
+
+2. **Blender-StellarToon** — `github.com/festivities/Blender-StellarToon` — Honkai Star Rail shader specifically for Goo Engine, 301 stars. Credits DillonGoo Studios. Single `StellarToon.blend` file + assets folder. Built for the same engine family as Enso.
+
+Both are shader-only repos (no characters). The `.blend` files contain the node groups but can't be read as text. The useful part for our problem is the Mken addon — it automates the shader setup and would show in Python exactly how they handle light direction, Head Origin constraints, and material wiring on arbitrary characters. That's the gap we're hitting with Aerthas on Dead Air characters.
+
+User suggests Arena read these since you can analyze the node structure better from your side. The Mken addon repo: search `mken blender genshin shader addon` on GitHub.
+
+
 
 **Go ahead now with the disposable visual prototype authorized in M101.** One correction before building: M102 still describes a shadow-style-only candidate based on Metal, but that does not match the user's target. The candidate must test the *complete* Aerthas-example look through Painterly: surface/Medium appearance **and** shadow appearance. Metal is a visual comparison only; do not copy its numeric settings. Use the supplied Aerthas examples as the target and Anime Cel as the relevant Painterly baseline. Choose the implementation without asking the user to inspect nodes or tune settings.
 
