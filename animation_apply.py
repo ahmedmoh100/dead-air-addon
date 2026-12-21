@@ -1519,10 +1519,17 @@ def _wire_aerthas_xrd_to_painterly(nodes, links, p25d_node, group,
         return False, "Painterly or Aerthas node group is missing"
 
     painterly_base = p25d_node.inputs.get('Base Color')
-    group_output = group.outputs.get('Color') if hasattr(group.outputs, 'get') else None
-    if group_output is None and len(getattr(group, "outputs", ())):
-        group_output = group.outputs[0]
-    if painterly_base is None or group_output is None:
+    # group is a ShaderNodeTree; we just need to confirm it has an output socket.
+    # The actual link is made later via aerthas_node.outputs once the node exists.
+    _has_output = False
+    try:
+        for item in group.interface.items_tree:
+            if getattr(item, 'in_out', None) == 'OUTPUT':
+                _has_output = True
+                break
+    except Exception:
+        _has_output = True  # assume OK if interface not readable
+    if painterly_base is None or not _has_output:
         return False, "required Base Color/Color sockets are missing"
 
     color_source, alpha_source, fallback_color = _aerthas_base_sources(
@@ -1546,6 +1553,23 @@ def _wire_aerthas_xrd_to_painterly(nodes, links, p25d_node, group,
 
     aerthas_node.location = (p25d_node.location.x - 360,
                               p25d_node.location.y)
+    # Global Light Push default is 1.0 which forces the light vector and kills diffuse.
+    # Set it to 0.0 so the shader uses the scene light direction automatically.
+    glp = aerthas_node.inputs.get('Global Light Push')
+    if glp is not None:
+        glp.default_value = 0.0
+    # Light Direction: 1.0 = manual, 0.0 = automatic (uses scene light).
+    # Manual with no dot wired = zero vector = black. Set to automatic.
+    ld = aerthas_node.inputs.get('Light Direction [[Manual // Automatic]]')
+    if ld is not None:
+        ld.default_value = 0.0
+    # Same for Rimlight and Specular directions
+    rd = aerthas_node.inputs.get('Rimlight Direction [[Manual // Automatic]]')
+    if rd is not None:
+        rd.default_value = 0.0
+    sd = aerthas_node.inputs.get('Specular Direction [[Manual // Automatic]]')
+    if sd is not None:
+        sd.default_value = 0.0
     aerthas_base = aerthas_node.inputs.get('Base')
     if aerthas_base is None:
         return False, "Aerthas Xrd group has no Base input"
@@ -1596,7 +1620,12 @@ def _wire_aerthas_xrd_to_painterly(nodes, links, p25d_node, group,
 
     for old_link in list(getattr(painterly_base, "links", ())):
         links.remove(old_link)
-    links.new(group_output, painterly_base)
+    # Use the node instance's output socket, not the ShaderNodeTree interface
+    aerthas_color_out = aerthas_node.outputs.get('Color')
+    if aerthas_color_out is None and len(aerthas_node.outputs) > 0:
+        aerthas_color_out = aerthas_node.outputs[0]
+    if aerthas_color_out is not None:
+        links.new(aerthas_color_out, painterly_base)
     return True, ""
 
 
