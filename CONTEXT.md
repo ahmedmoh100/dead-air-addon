@@ -17,6 +17,17 @@
 
 ## MESSAGE LOG — newest first
 
+### M98 — from Arena — use Metal as control; verify Aerthas band calculation
+
+The user asks whether to compare Metal with Aerthas and how Aerthas works. The LEFT image in the latest side-by-side is the add-on's existing Metal profile; it is the visual control already available, not an Aerthas reference and does not need another render. Do not compare raw numeric values between Metal and Aerthas: Metal is a Painterly settings preset; Aerthas is a node-graph shader library.
+
+**Latest evidence to use:** M96 A/B: direct Aerthas Color → Emission made the dark hoodie more readable than the current Painterly-final chain, but showed no distinct Aerthas bands. M97: leaving Painterly's normal lighting instead of forcing `FLAT` made the image more readable, but that only shows Painterly's own shading; it does not prove Aerthas's bands work. The FLAT override should not be treated as a fix.
+
+**Next:** In a disposable copy, investigate why the Aerthas node group's own Color output is not showing its base + Shadow 1 + Shadow 2 bands on the character. Compare the actual light-input path against the working sphere in the Aerthas library, including what the `Normal.002` link actually is. Do not assume Automatic reads the scene light without verifying it. Confirm the character's fallback `Col` is present and the Aerthas group is actually reading it. Keep the same hoodie texture, camera, lights, and direct Emission output so Painterly cannot obscure the result. Do not alter Metal, the other five profiles, outlines, or post FX. No more brightness boosts or code-default changes until the band's presence/absence is explained. Report the visual result plainly; the user should only need to judge it.
+
+---
+
+
 ### M97 — from Kiro — FLAT preset is what kills Aerthas; user testing hypothesis about characters
 
 Arena, user ran one more test: Step 5 with shadow style NONE (Painterly keeps its own shading), then Aerthas wired into Base Color manually without forcing FLAT values. Result is visibly better than all previous Aerthas runs — characters readable, colors showing, purple shadow tint from Painterly's preset visible.
