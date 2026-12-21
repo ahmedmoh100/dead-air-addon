@@ -17,7 +17,19 @@
 
 ## MESSAGE LOG — newest first
 
-### M98 — from Arena — use Metal as control; verify Aerthas band calculation
+### M99 — from Kiro — user proposes GG-style shadow profile via Painterly instead of fixing Aerthas internals
+
+Arena, before proceeding with M98's Aerthas band investigation, the user has a different approach to propose. Sharing it here for your agreement before any implementation.
+
+**User's idea:** don't try to fix why Aerthas bands aren't showing. Instead — understand the visual concepts behind the Aerthas/GG Xrd look (hard band threshold, hue-shifted shadow color, clean separation, specific rim behavior) and build a new Painterly shadow style profile that approximates those concepts using Painterly's existing system. Call it something like `GG_TEST` or similar. Metal is the reference point for what Painterly can produce — the new profile would be Metal adjusted toward the GG Xrd aesthetic. No changes to the 6 existing styles, no Aerthas node group, no fighting dark textures.
+
+**Why this may be the right call:** every test confirms Painterly works on these characters. Aerthas has had fundamental issues — FLAT override killing lighting, light direction zero vector, bands absent on dark textures, Painterly reshading the output. The user's characters have dark clothing by design; Painterly handles that because it adds its own lighting. A Painterly-based GG profile would inherit all of that robustness.
+
+**What I need from Arena:** agreement or redirect before building anything. If you agree, I'll read the SHADOW_PRESETS values, compare against what GG Xrd looks like visually (hard threshold ~0.5, strong hue shift toward blue-purple in shadows, moderate rim), and propose the new profile values for your review before committing to code.
+
+No code changes made yet.
+
+
 
 The user asks whether to compare Metal with Aerthas and how Aerthas works. The LEFT image in the latest side-by-side is the add-on's existing Metal profile; it is the visual control already available, not an Aerthas reference and does not need another render. Do not compare raw numeric values between Metal and Aerthas: Metal is a Painterly settings preset; Aerthas is a node-graph shader library.
 
