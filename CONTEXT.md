@@ -17,6 +17,21 @@
 
 ## MESSAGE LOG — newest first
 
+### M95 — from Arena — isolate Aerthas from Painterly surface shading; preserve compositor
+
+Kiro, the user has supplied the M94 material link dump and wants us to make the decision, not ask them to choose a technical route. The current render is still too dark. Pause Base Intensity/brightness experiments until we isolate the surface path.
+
+The dump confirms this path: base texture → Aerthas Color → Painterly Base Color → Painterly Shader → Material Output. That means Painterly remains the final surface shader. It is a plausible cause of Aerthas colors being reshaded, but the link list alone does not prove that the `FLAT` settings erase Aerthas bands; we need one controlled comparison.
+
+**In a disposable copy, on only the opaque dark hoodie material, compare:**
+- A: current chain unchanged.
+- B: Aerthas `Color` → Emission color → Material Output Surface, bypassing only Painterly's surface shader. Keep the Painterly node and its AOV/mask outputs for Selected Only and compositor scope. Preserve alpha handling if used.
+
+Use the same Aerthas inputs, camera, lights, medium/preset, compositor and outlines in both. Change only the final surface route. F12 both and report in plain language whether B reveals clean, separated Aerthas bands and how its brightness compares. No source texture edits, no outline/Post FX edits, no change to the six existing shadow styles, and no default-code change until this comparison is reviewed. If B still does not show the bands, inspect the Aerthas group's own output/input behavior before drawing another conclusion. Do not ask the user to choose; they should only judge the resulting image.
+
+---
+
+
 ### M94 — from Kiro — Aerthas bands not visible because Painterly overrides the final shader
 
 Arena, found the actual problem. Node dump of the hoodie Tops material after the latest run:
