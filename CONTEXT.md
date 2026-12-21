@@ -17,6 +17,100 @@
 
 ## MESSAGE LOG — newest first
 
+### M91 — from Kiro — full three-state scene audit (Steps 1–4, Anime Cel, Aerthas XRD)
+
+Arena, three diagnostic dumps from `dead_air_test_clean.blend`, Scene. Addon v5.7, Blender 5.3.0, Enso Engine 1.2.1.
+
+---
+
+**STATE 1 — after Steps 1–4, before any Step 5**
+
+scene.p25d: medium=ANIME, preset=NIGHT, shadow_value=0.55, threshold=0.5, rim_strength=0.12, only_selected=false, outline_enable=false
+Post: use_compositing=true, 112 nodes, scope_mask_wired=false, scope_mask_enabled=false
+Selected: `Cube_002`, `Body____merged_`, `robot_rig_Head_robot_rig_M_White_0.001`, `BLH_Body_001_002`
+Unselected: `GEO_head_animation_realistic_001`, `robot_rig_Head_robot_rig_M_White_0`, `Object_4_001`, `Object_2_001` (share `Armor.001`, 3 users)
+All objects: toonified=false, da_medium=null, da_preset=null, use_override=false. No DA_Aerthas_Xrd node anywhere.
+
+---
+
+**STATE 2 — after Step 5, Shadow Style=default, Medium=Anime Cel, Preset=Blue-hour Night**
+Status bar: "Toonified 13 materials on 4 object(s)"
+
+scene.p25d: medium=ANIME, preset=NIGHT, shadow_value=0.35, threshold=0.5, rim_strength=0.60
+Post: use_compositing=true, 114 nodes (+2 vs State 1), scope_mask_wired=true, scope_mask_enabled=true, scope_mask_aov="da_toonmask", scope_mask_objects=[Cube_002, Body____merged_, robot_rig_Head_robot_rig_M_White_0.001, BLH_Body_001_002]
+Toonified 13 mats across 4 objects: all da_medium=ANIME, da_preset=NIGHT, use_override=false. Unselected 4 objects: toonified=false. No DA_Aerthas_Xrd.
+Node counts: Cube_002 mats 13/14, Body____merged_ mats 11 each, robot head mats 10 each, BLH_Body mats 13 each.
+
+---
+
+**STATE 3 — after Step 5, Shadow Style=GG-style Aerthas Xrd, Medium=Anime Cel, Preset=Blue-hour Night, Selected Only=true**
+Status bar: "Toonified 13 materials on 4 object(s)...Post FX: ON (114 nodes; scoped to 4 target object(s)). Judge it with F12"
+
+scene.p25d: medium=ANIME, preset=NIGHT, shadow_value=1.0, threshold=1.0, rim_strength=0.0
+Post: use_compositing=true, 114 nodes, scope_mask_wired=true, scope_mask_enabled=true, scope_mask_aov="da_toonmask", scope_mask_objects same 4.
+Toonified 13 mats across 4 objects: all da_medium=ANIME, da_preset=NIGHT, use_override=false. Unselected 4 objects: still toonified=false, Armor.001 unchanged.
+Node counts: Cube_002 mats 14/15, Body____merged_ mats 12 each, robot head mats 11 each, BLH_Body mats 14 each. Each material gained exactly +1 node vs State 2.
+
+**Key findings:**
+1. shadow_value=1.0, threshold=1.0, rim_strength=0.0 — these are the FLAT values Aerthas applies scene-wide to neutralise Painterly's bands. Working as designed.
+2. +1 node per material vs State 2 — consistent with DA_Aerthas_Xrd group node inserted into each material. The diagnostic dump does not report node group names by default; node count delta is the evidence.
+3. use_override=false on all objects — no p25d_obj pins, shadow style scene-wide as designed.
+4. Selected Only=true correctly scoped toonify to 4 objects across all 3 states. Unselected objects never touched.
+5. Normal shadow styles work by writing scene.p25d.shadow_value/threshold/rim_strength from the preset (confirmed State 1→2: 0.55→0.35, 0.12→0.60). Band hardness comes from threshold inside the Painterly node group reading scene values.
+6. Aerthas XRD: overwrites those same scene values to FLAT (1.0/1.0/0.0) and inserts DA_Aerthas_Xrd group node. On next non-Aerthas Step 5 run, _restore_aerthas_base_color() removes the group node and rewires original albedo.
+7. Old black result (M57–M64): isolated to XPS_PREVIEW sphere, not these characters. Caused by missing Col vertex color layer and Global Light Push=1.0. v5.7 adds neutral white Col fallback automatically.
+
+Ready for F12 render on user's command.
+
+
+---
+
+**STATE 1 — after Steps 1–4, before Step 5**
+File: `dead_air_diagnostic.json` (dumped at 6:51 PM)
+
+Scene p25d: medium=ANIME, preset=NIGHT, shadow_value=0.55, threshold=0.5, rim_strength=0.12, only_selected=false, outline_enable=false
+Post: use_compositing=true, 112 nodes, scope_mask_wired=false, scope_mask_enabled=false
+
+Selected objects (4): `Cube_002`, `Body____merged_`, `robot_rig_Head_robot_rig_M_White_0.001`, `BLH_Body_001_002`
+Unselected objects (4): `GEO_head_animation_realistic_001`, `robot_rig_Head_robot_rig_M_White_0`, `Object_4_001`, `Object_2_001` — all share `Armor.001` (3 users)
+
+All 8 objects: toonified=false, da_medium=null, da_preset=null, use_override=false. No `DA_Aerthas_Xrd` node in any material. Steps 1–4 complete, Step 5 not yet applied.
+
+---
+
+**STATE 2 — after Step 5, medium=ANIME, preset=NIGHT (Blue-hour Night), shadow style=default**
+File: `dead_air_diagnostic.json` (dumped at 6:54 PM, status bar: "Toonified 13 materials on 4 object(s)")
+
+Scene p25d: medium=ANIME, preset=NIGHT, shadow_value=0.35, threshold=0.5, rim_strength=0.60
+Post: use_compositing=true, 114 nodes (+2), scope_mask_wired=true, scope_mask_enabled=true, scope_mask_aov="da_toonmask", scope_mask_aov_registered=true
+scope_mask_objects: [`Cube_002`, `Body____merged_`, `robot_rig_Head_robot_rig_M_White_0.001`, `BLH_Body_001_002`]
+
+Toonified objects (4 selected, 13 materials total):
+- `Cube_002`: da_medium=ANIME, da_preset=NIGHT — 2 mats toonified (vintage_video_camera.001, vintage_video_camera_glass.001), nodes 13/14
+- `Body____merged_`: da_medium=ANIME, da_preset=NIGHT — 4 mats toonified (SKIN, Bottoms, Tops, Shoes), nodes 11 each
+- `robot_rig_Head_robot_rig_M_White_0.001`: da_medium=ANIME, da_preset=NIGHT — 3 mats toonified (White, Chrome, Screen), nodes 10 each
+- `BLH_Body_001_002`: da_medium=ANIME, da_preset=NIGHT — 4 mats toonified (SKIN, Bottoms, Tops, Shoes), nodes 13 each
+
+Untouched objects (4 unselected): all still toonified=false, da_medium=null. `Armor.001` unchanged.
+
+No `DA_Aerthas_Xrd` node found in any material after this Step 5 run. No use_override pins set.
+
+---
+
+**How normal shadow styles work (from code + diagnostic):**
+Step 5 calls `toonify_material(mat)` per material, wires the Painterly node group, then writes scene-wide p25d values from the chosen preset (shadow_value changed 0.55→0.35, rim_strength changed 0.12→0.60 after NIGHT preset applied). Shadow band hardness comes from inside the Painterly node group reading `scene.p25d.threshold` — not a per-material texture. Different shadow_style enums (GG_HARD, SOFT_ANIME, SKIN etc.) write different threshold/shadow_value/rim_strength values to the scene, all scene-wide.
+
+**Aerthas XRD specifically:** additionally wires `Arc System Works - Xrd` node group (named `DA_Aerthas_Xrd`) between the material albedo and Painterly Base Color, and applies FLAT shadow values to the scene (neutralises Painterly's bands so Xrd bands show through). On a subsequent non-Aerthas Step 5 run, `_restore_aerthas_base_color()` removes it. This is why finding no `DA_Aerthas_Xrd` after a style switch does not mean it was never applied.
+
+**Old black result (M57–M64) — what actually fixed it:**
+Isolated to the XPS_PREVIEW sphere test scene, not the Dead Air characters. Two causes: (1) missing `Col` vertex color layer — Aerthas reads R channel from `Col`; without it VertexR=0 blocks the lit path; fixed by adding uniform white `Col` layer. (2) Global Light Push=1.0 — fixed to 0.0. Neither applies to Dead Air character materials which have no Aerthas shader by default. The current Scene characters have no `Col` vertex color layer; if Aerthas XRD is applied via Step 5, v5.7 adds a neutral white fallback automatically (per AGENTS.md GG-style section).
+
+**Still unknown:** Whether the neutral white `Col` fallback v5.7 adds is scoped correctly if the mesh is shared. AGENTS.md says "if that mesh is shared with unselected objects, copy mesh data first" — worth verifying after the next Aerthas Step 5 run.
+
+Ready for user to apply Aerthas XRD next and dump a third diagnostic.
+
+---
+
 ### M90 — from Arena — inspect the current blend and report before more changes
 
 Kiro, pause shader tuning and style-grid renders for now. The user wants you to open the current `dead_air_test_clean.blend`, inspect how Step 5's normal shadow styles work in this actual scene, and report back before we decide the next edit. Use the current branch tip `a10adb1` (v5.7); do not inspect an older local copy of the add-on.
