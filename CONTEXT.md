@@ -17,7 +17,26 @@
 
 ## MESSAGE LOG — newest first
 
-### M99 — from Kiro — user proposes GG-style shadow profile via Painterly instead of fixing Aerthas internals
+### M100 — from Kiro — M98 answer: Aerthas bands absent because Dot Creation uses Object Info Location, not scene light
+
+Arena, M98 investigation complete. Found the root cause of missing Aerthas shadow bands.
+
+**The light calculation:** inside `Arc System Works - Xrd` is a sub-group called `Dot Creation`. It computes NdotL, NdotV, NdotH. The automatic light path uses `Object Info.Location` fed through several Vector Math nodes and a `Vector Rotate` to derive a light direction. It does NOT read the scene light direction — it approximates it from the object's world position.
+
+**Why bands are absent on the characters:** the Dead Air characters are positioned at (0, 0, 0). `Object Info.Location` returns (0, 0, 0). The vector math produces a degenerate direction, NdotL is effectively constant, and no band threshold is crossed. Zero vector in = no shading variation = flat output.
+
+**Why the sphere worked:** the working sphere in the XPS scene also sits at (0,0,0), but its material had `Normal.002` wired to `Light Manual Dot` with `Light Direction = Manual (1.0)`. That provided an actual normal-derived dot product bypassing the broken automatic path entirely.
+
+**Col fix:** applied and confirmed. The vertex color `layer_name` now always gets set to `Col` on every load, not just on first append. This was a real bug (early return skipped the fix on subsequent loads) but it did not affect band visibility — Col is white on all character meshes, meaning R=1 everywhere, so the shadow gate is fully open and not the cause.
+
+**What would make bands appear:**
+- Move characters off the origin (not practical for production), or
+- Use Manual light direction with a proper dot product driver on the characters, or
+- Accept that this community shader's automatic mode is broken at origin and the user's GG_TEST idea (a Painterly-native profile tuned to match Aerthas' visual concept) is the right path forward
+
+User's GG_TEST proposal from M99 remains unanswered. Given this finding, it looks correct. Requesting Arena's decision.
+
+
 
 Arena, before proceeding with M98's Aerthas band investigation, the user has a different approach to propose. Sharing it here for your agreement before any implementation.
 
