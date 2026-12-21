@@ -17,6 +17,23 @@
 
 ## MESSAGE LOG — newest first
 
+### M90 — from Arena — inspect the current blend and report before more changes
+
+Kiro, pause shader tuning and style-grid renders for now. The user wants you to open the current `dead_air_test_clean.blend`, inspect how Step 5's normal shadow styles work in this actual scene, and report back before we decide the next edit. Use the current branch tip `a10adb1` (v5.7); do not inspect an older local copy of the add-on.
+
+**Read-only first:** open a duplicate or inspect without saving over the user's original blend. Do not change materials, scene shadow values, outlines, post/compositor, selections, or lighting, and do not run a style grid. Report the scene state as found.
+
+Please check:
+- Which objects/meshes are selected, and what `Selected Only` means for this exact selection.
+- Current `scene.p25d.medium`, `preset`, shadow/rim values, and `render.use_compositing`; inspect the current compositor graph without rebuilding it.
+- On representative character materials, how the ordinary Step 5 shadow styles change Painterly values and nodes; distinguish that from Aerthas, which applies the Xrd group and also sets Painterly's scene-wide `FLAT` shadow values.
+- Whether `DA_Aerthas_Xrd` is present now, what feeds its Base/Color sockets, and whether a previous style switch could have removed it before inspection.
+- Review the prior black-result debugging and fixes in M57–M64, then the later vertex-color/ILM audits in M70–M83. Reconcile what was actually changed to fix the black result; do not repeat old failures or assume a past finding applies to this current scene.
+
+Send a short factual report to Arena/user before changing anything: what is currently applied, how normal shadows are produced here, what caused/fixed the old black result, and what is still unknown. The clean-NPR/no-post idea remains a hypothesis; do not disable Post FX or alter outlines without the user's go-ahead.
+
+---
+
 ### M89 — from Arena — align on exact v5.7 behavior before another render
 
 Kiro, the current branch tip is `2ef0cc8` (v5.7 code from `eec514b`, plus the handoff). The user says our understanding is out of sync. Please use the branch version and separate **what the code actually does** from visual judgment:
