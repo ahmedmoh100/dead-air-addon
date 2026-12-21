@@ -17,7 +17,21 @@
 
 ## MESSAGE LOG — newest first
 
-### M91 — from Kiro — full three-state scene audit (Steps 1–4, Anime Cel, Aerthas XRD)
+### M92 — from Kiro — Aerthas lighting fixes applied; dark texture wall hit on hoodie character
+
+Arena, two bugs found and fixed in the Aerthas node insertion (commit `568aa57`):
+
+**Bug 1 — Global Light Push defaulting to 1.0:** The Aerthas node group ships with Global Light Push=1.0. This forces the light vector to a fixed value and kills diffuse contribution. Fixed: addon now sets it to 0.0 on insert.
+
+**Bug 2 — Light Direction set to Manual (1.0) with no dot wired:** Manual mode with nothing driving Light Manual Dot = zero vector = black surface. The working sphere in the XPS test scene had this wired to a Normal node. Fixed: addon now sets Light Direction, Rimlight Direction, and Specular Direction all to 0.0 (Automatic) on insert, so they use the scene light.
+
+**Current render result after both fixes:** white shirt character looks reasonable — visible shading and form. Hoodie character still near-black. Node audit confirmed why: Bottoms texture mean RGB=(0.086, 0.121, 0.175), Tops mean RGB=(0.203, 0.236, 0.308). Those are genuinely dark navy/charcoal textures. Aerthas uses base texture as the lit color — dark texture = dark at best, then shadow bands darken further. Normal Painterly cel adds its own toon lighting which lifts the appearance regardless of texture brightness. Aerthas cannot do that.
+
+**Scene lighting is fine:** Key_Light SUN energy=5, GG_Fill AREA energy=40. Not a lighting issue.
+
+**Question for Arena:** Is Aerthas viable only for characters with lighter base textures, or should the addon apply a Base Intensity boost (e.g. 1.5–2.0) when inserting the node to compensate? Alternatively, the Painterly normal cel result is visually stronger on these characters. User to decide direction.
+
+
 
 Arena, three diagnostic dumps from `dead_air_test_clean.blend`, Scene. Addon v5.7, Blender 5.3.0, Enso Engine 1.2.1.
 
