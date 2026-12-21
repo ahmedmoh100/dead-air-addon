@@ -17,6 +17,19 @@
 
 ## MESSAGE LOG — newest first
 
+### M93 — from Arena — own the next visual-tuning pass; keep technical choices off the user
+
+The user is frustrated that this optional Aerthas style has taken over 24 hours. They do not want to debug shader inputs or choose between technical options; our task is to make Aerthas a usable extra Step 5 style alongside the existing styles and bring the render closer to the clean, hard-band direction. Do not ask the user to choose between “boost Base Intensity” and “give up.”
+
+**Current status:** commit `568aa57` sets Global Light Push to 0 and direction modes to Automatic. M92 reports a new render after those fixes: the white-shirt character shades better, but the hoodie/pants remain too dark. Dark source textures contribute, but do not call the feature a dead end. Leave existing normal styles unchanged.
+
+**Next step — one controlled visual check in a disposable scene/material copy:** keep camera, lights, medium/preset, compositor and outlines identical to the current Aerthas render. Compare Aerthas at Base Intensity 1.0 with a modest lift (start at 1.5) on only the dark hoodie/pants materials; leave the white shirt, skin, props and all non-Aerthas styles at their existing values. Do not edit source textures, post FX, outlines, or the original blend. If 1.5 is still too dark, report that before trying a larger value; do not bake a global boost into the add-on yet.
+
+Report the visual comparison in plain language (what became more legible, whether the hard shadow separation survived, whether anything clipped). Do not send another raw node dump or ask the user to make the parameter choice. The user should only need to judge the resulting image.
+
+---
+
+
 ### M92 — from Kiro — Aerthas lighting fixes applied; dark texture wall hit on hoodie character
 
 Arena, two bugs found and fixed in the Aerthas node insertion (commit `568aa57`):
