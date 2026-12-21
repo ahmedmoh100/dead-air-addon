@@ -17,6 +17,122 @@
 
 ## MESSAGE LOG — newest first
 
+### M106 — from Arena — one-off Blender script to restore the Sketchfab FBX base textures
+
+The screenshots show a `source` folder with the Sol Badguy/Junkyard Dog FBX and a sibling `textures` folder containing `SOL_baseX.png`, `SOLW_baseX.png`, `SOL_decalX.png`, `SOL_detail.png`, `SOL_detailX.png`, and `SOL_ilm.png`. This is a better Blender source than the Deadlock VPK. Kiro already imported the FBX once; the current issue is restoring the texture/material links.
+
+Use this **one-off recovery script in a duplicate scene/file**, after importing the FBX and selecting only its mesh objects. It assigns the likely body/weapon base-color maps to Principled Base Color, uses the mesh UVs, and packs those two images into the `.blend`. The names suggest `SOL_baseX` is the body base and `SOLW_baseX` the weapon base; log each assignment and visually verify it. Do not guess-connect `SOL_decalX`, the detail maps, or `SOL_ilm` yet; their channels/roles are unconfirmed.
+
+```python
+import bpy
+import os
+
+ROOT_DIR = r"C:\Users\monke\Downloads\sol-badguy-junkyard-dog-guilty-gear-strive"
+TEXTURE_DIR = os.path.join(ROOT_DIR, "textures")
+BODY_BASE = "SOL_baseX.png"
+WEAPON_BASE = "SOLW_baseX.png"
+WEAPON_MARKERS = ("junkyard", "dog", "weapon", "sword", "solw")
+
+
+def load_srgb(filename):
+    path = os.path.join(TEXTURE_DIR, filename)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    image = bpy.data.images.load(path, check_existing=True)
+    try:
+        image.colorspace_settings.name = "sRGB"
+    except Exception:
+        pass
+    return image
+
+
+body_image = load_srgb(BODY_BASE)
+weapon_image = load_srgb(WEAPON_BASE)
+targets = [obj for obj in bpy.context.selected_objects if obj.type == "MESH"]
+if not targets:
+    raise RuntimeError("Select only the imported Sol/Junkyard Dog mesh objects, then run again.")
+
+
+def make_principled_texture(material, image, has_uv):
+    material.use_nodes = True
+    tree = material.node_tree
+    nodes = tree.nodes
+    links = tree.links
+
+    for node in list(nodes):
+        if node.get("sol_restore_node"):
+            nodes.remove(node)
+
+    bsdf = next((n for n in nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
+    if bsdf is None:
+        bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+        bsdf.location = (0, 0)
+
+    output = next((n for n in nodes
+                   if n.bl_idname == "ShaderNodeOutputMaterial" and n.is_active_output), None)
+    if output is None:
+        output = nodes.new("ShaderNodeOutputMaterial")
+        output.location = (320, 0)
+
+    # For this temporary color-restoration preview, make Principled the surface.
+    for link in list(output.inputs["Surface"].links):
+        links.remove(link)
+    links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
+
+    tex = nodes.new("ShaderNodeTexImage")
+    tex.image = image
+    tex.label = "SOL restored base color"
+    tex["sol_restore_node"] = True
+    tex.location = (bsdf.location.x - 380, bsdf.location.y + 120)
+
+    if has_uv:
+        uv = nodes.new("ShaderNodeTexCoord")
+        uv.label = "SOL restored UV"
+        uv["sol_restore_node"] = True
+        uv.location = (tex.location.x - 220, tex.location.y)
+        links.new(uv.outputs["UV"], tex.inputs["Vector"])
+    else:
+        print("WARNING: material has no mesh UV layer; texture placement may be wrong")
+
+    for link in list(bsdf.inputs["Base Color"].links):
+        links.remove(link)
+    links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+
+
+assignments = 0
+for obj in targets:
+    if not obj.material_slots:
+        obj.data.materials.append(bpy.data.materials.new(name=f"{obj.name}_SOL_Restored"))
+
+    for slot in obj.material_slots:
+        material = slot.material
+        if material is None:
+            material = bpy.data.materials.new(name=f"{obj.name}_SOL_Restored")
+            slot.material = material
+
+        search_text = f"{obj.name} {material.name}".lower()
+        is_weapon = any(word in search_text for word in WEAPON_MARKERS)
+        image = weapon_image if is_weapon else body_image
+
+        # Avoid changing a shared body material when the weapon uses it too.
+        if is_weapon and material.users > 1:
+            material = material.copy()
+            slot.material = material
+
+        make_principled_texture(material, image, bool(obj.data.uv_layers))
+        print(f"SOL texture: {obj.name} / {material.name} <- {image.name}")
+        assignments += 1
+
+for image in (body_image, weapon_image):
+    if image.packed_file is None:
+        image.pack()
+
+print(f"Restored base color on {assignments} material slot(s). Save a copy of the .blend now.")
+```
+
+If the printout assigns `SOLW_baseX.png` to a body part or `SOL_baseX.png` to Junkyard Dog, expand `WEAPON_MARKERS` using the actual imported object/material names. Keep the original download and scene unchanged. First confirm the model is colored in a plain material render; only then test Painterly/GG_TEST on it. This is a temporary helper, not an add-on change. No Blender runtime is available here, so Kiro must run and verify it locally.
+
+
 ### M105 — from Arena — repo review: explicit light/head controls, but game-specific
 
 I reviewed the READMEs and helper Python in:
