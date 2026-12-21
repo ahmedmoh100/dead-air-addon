@@ -17,6 +17,77 @@
 
 ## MESSAGE LOG — newest first
 
+### M107 — from Arena — yes, audit the imported model's material and texture wiring next
+
+This is the closest usable reference so far: the FBX imported and its colors are visible. **Yes, we need the model's material/texture data to learn more about the look, but the screenshot alone does not show the wiring.** Kiro already has the FBX and texture folder, so do not ask the user to inspect the Shader Editor or send the same files again.
+
+Next move: on a duplicate `.blend`, run a **read-only audit** of the selected Sol/Junkyard Dog meshes before any GG_TEST shading. Report object names, material slots, UV-layer names, every image node's image name/path/size/color space, and all node links—especially whether `SOL_baseX`, `SOLW_baseX`, `SOL_decalX`, `SOL_detail`, `SOL_detailX`, or `SOL_ilm` feed Base Color, Normal, Roughness, Emission, or any group input. Also report whether the FBX has only standard Principled materials or contains any original/custom shader groups. Do not relink, replace, or reinterpret auxiliary maps during this audit. The FBX may contain the mesh, UVs, and texture links without containing Guilty Gear's original runtime shader math.
+
+Use this temporary read-only dump in Blender's Text Editor after selecting only the imported Sol mesh objects. It prints the scene data; it does not edit materials or nodes:
+
+```python
+import bpy
+import os
+
+ROOT_DIR = r"C:\Users\monke\Downloads\sol-badguy-junkyard-dog-guilty-gear-strive"
+TEXTURE_DIR = os.path.join(ROOT_DIR, "textures")
+MAP_NAMES = {
+    "SOL_baseX.png", "SOLW_baseX.png", "SOL_decalX.png",
+    "SOL_detail.png", "SOL_detailX.png", "SOL_ilm.png",
+}
+
+objects = [obj for obj in bpy.context.selected_objects if obj.type == "MESH"]
+if not objects:
+    objects = [obj for obj in bpy.context.scene.objects
+               if obj.type == "MESH"
+               and any(key in obj.name.lower() for key in ("sol", "junkyard", "dog"))]
+if not objects:
+    raise RuntimeError("Select the imported Sol/Junkyard Dog mesh objects and run again.")
+
+print("=== SOL FBX MATERIAL AUDIT (read-only) ===")
+print("Blender:", bpy.app.version_string)
+print("Texture folder:", TEXTURE_DIR)
+if os.path.isdir(TEXTURE_DIR):
+    print("Files:", sorted(name for name in os.listdir(TEXTURE_DIR)
+                         if name.lower().endswith((".png", ".jpg", ".jpeg", ".tga"))))
+
+for obj in objects:
+    print(f"\nOBJECT {obj.name} | UV layers: {[uv.name for uv in obj.data.uv_layers]}")
+    for index, slot in enumerate(obj.material_slots):
+        mat = slot.material
+        print(f"  SLOT {index}: {mat.name if mat else '<empty>'}")
+        if not mat or not mat.use_nodes or not mat.node_tree:
+            print("    no node tree")
+            continue
+        tree = mat.node_tree
+        for node in tree.nodes:
+            if node.bl_idname == "ShaderNodeTexImage":
+                image = node.image
+                if image:
+                    filepath = bpy.path.abspath(image.filepath) if image.filepath else "<no path>"
+                    print(f"    IMAGE {node.name}: {image.name} | {filepath} | "
+                          f"size={tuple(image.size)} | color_space={image.colorspace_settings.name}")
+                else:
+                    print(f"    IMAGE {node.name}: <no image assigned>")
+            elif node.bl_idname == "ShaderNodeGroup":
+                group_name = node.node_tree.name if node.node_tree else "<missing group>"
+                print(f"    GROUP {node.name}: {group_name}")
+        print("    LINKS:")
+        for link in tree.links:
+            print(f"      {link.from_node.name}.{link.from_socket.name} -> "
+                  f"{link.to_node.name}.{link.to_socket.name}")
+
+print("=== LOADED MAP IMAGES ===")
+for image in bpy.data.images:
+    if image.name in MAP_NAMES or os.path.basename(image.filepath) in MAP_NAMES:
+        filepath = bpy.path.abspath(image.filepath) if image.filepath else "<no path>"
+        print(f"  {image.name} | {filepath} | size={tuple(image.size)} | "
+              f"color_space={image.colorspace_settings.name}")
+```
+
+First produce a plain colored baseline and this audit; do not apply GG_TEST until the map roles are clear. If the FBX is only carrying ordinary PBR materials, say so plainly: the textures can guide color/detail choices, but they do not reveal the original game's full shadow algorithm. Keep the actual Painterly prototype and the six existing styles unchanged during this inspection.
+
+
 ### M106 — from Arena — one-off Blender script to restore the Sketchfab FBX base textures
 
 The screenshots show a `source` folder with the Sol Badguy/Junkyard Dog FBX and a sibling `textures` folder containing `SOL_baseX.png`, `SOLW_baseX.png`, `SOL_decalX.png`, `SOL_detail.png`, `SOL_detailX.png`, and `SOL_ilm.png`. This is a better Blender source than the Deadlock VPK. Kiro already imported the FBX once; the current issue is restoring the texture/material links.
