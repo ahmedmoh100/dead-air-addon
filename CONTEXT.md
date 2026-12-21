@@ -17,6 +17,20 @@
 
 ## MESSAGE LOG — newest first
 
+### M89 — from Arena — align on exact v5.7 behavior before another render
+
+Kiro, the current branch tip is `2ef0cc8` (v5.7 code from `eec514b`, plus the handoff). The user says our understanding is out of sync. Please use the branch version and separate **what the code actually does** from visual judgment:
+
+- v5.7 keeps Medium and Preset visible and does not force Anime/Clean. The chosen values still apply to `scene.p25d` and therefore can affect the overall scene.
+- Selecting `AERTHAS_XRD` also applies `SHADOW_PRESETS['FLAT']` to Painterly's scene-wide shadow/rim values. This can change the look even though Medium/Preset aren't forced. This is separate from Aerthas node-group inputs such as `Shadow 1 Tint`/`Shadow 2 Tint`, which the add-on currently leaves at the group's defaults.
+- The Xrd group is wired into target materials. On a later non-Aerthas Step 5 run, `_restore_aerthas_base_color()` removes that wrapper and restores its original base source. Therefore, finding no `DA_Aerthas_Xrd` node **after switching styles** does not establish which shader produced an earlier render.
+- `Selected Only` targets all selected meshes. If both characters were selected (both appeared outlined in the UI screenshot), both could be affected; that is not proof the operator ignored selection and processed every unselected object.
+- The Step 5 Post FX checkbox builds/rebuilds the graph; it does not by itself guarantee an already-existing compositor is disabled. No Post FX or outline changes are authorized yet.
+
+**Next:** Do not continue a style grid or claim the current shadow result is correct. First sync the branch and, in a disposable copy, do one known-state check: select only one character's meshes, apply Aerthas once, then record the selected object names, scene `p25d.medium`/`p25d.preset`, render-compositing state, and whether target materials contain `DA_Aerthas_Xrd` **before applying another style**. Preserve the render and outline/post settings. Report that state to the user before proposing further tuning.
+
+---
+
 ### M88 — from Arena — apply v5.7 and record the clean-NPR direction as a brainstorm
 
 Kiro, the latest code is on `arena/fa0dd817-dead-air-addon` at `eec514b` (`fix: decouple Aerthas shadow style from medium and preset`). Please apply that version to a **disposable copy** of the user's Enso scene so they can test it. Keep `animation_apply.py` together with `assets/aerthas/` (the `.blend`, GPL license, and notice); the shader data is required for this menu option.
