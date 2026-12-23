@@ -25,6 +25,39 @@ SHADOW_COLORS = {
 OUTLINE_MAT_NAMES = {'NPR_M_Outline', 'NPR_Outline_Black', 'NPR_InvertedHull'}
 SKIP_MAT_NAMES = {'NPR_M_Outline', 'NPR_Outline_Black', 'NPR_InvertedHull', 'ST_Outline'}
 
+# VRToon remains a manual pre-step before the Dead Air pipeline. These optional
+# buttons only set the five tested inputs on the named VRToon group; they do not
+# convert materials or change the group's wiring or any other material nodes.
+VRTOON_CEL_LOOK_GROUP_NAME = "VRToon Cel Look"
+VRTOON_PRESET_LABELS = {
+    'VARIANT_A': 'Variant A - Sharp Blue',
+    'VARIANT_B': 'Variant B - Soft Warm',
+    'VARIANT_C': 'Variant C - Strive Style',
+}
+VRTOON_PRESETS = {
+    'VARIANT_A': {
+        'Shading Sharpness': 1.0,
+        'Shading Shift': 0.3,
+        'Shadow Color': (0.05, 0.08, 0.2, 1.0),
+        'Shadow Color Auto/Given': 1.0,
+        'Shading Strength': 0.5,
+    },
+    'VARIANT_B': {
+        'Shading Sharpness': 0.5,
+        'Shading Shift': 0.1,
+        'Shadow Color': (0.15, 0.08, 0.05, 1.0),
+        'Shadow Color Auto/Given': 1.0,
+        'Shading Strength': 0.8,
+    },
+    'VARIANT_C': {
+        'Shading Sharpness': 1.0,
+        'Shading Shift': 0.5,
+        'Shadow Color': (0.03, 0.05, 0.15, 1.0),
+        'Shadow Color Auto/Given': 1.0,
+        'Shading Strength': 1.0,
+    },
+}
+
 ACCURIG_EXPORT_DIR = r'D:\BlenderBot\projects\dead-air\source\characters'
 
 ACCURIG_EXCLUDE_KEYWORDS = [
@@ -2139,6 +2172,172 @@ class DA_OT_Diagnostic(Operator):
 
 
 
+
+def _vrtoon_cel_look_nodes(material):
+    """Return only this material's VRToon Cel Look group-node instances."""
+    tree = getattr(material, 'node_tree', None)
+    if tree is None:
+        return []
+    return [node for node in getattr(tree, 'nodes', ())
+            if getattr(node, 'type', '') == 'GROUP'
+            and getattr(getattr(node, 'node_tree', None), 'name', '')
+            == VRTOON_CEL_LOOK_GROUP_NAME]
+
+
+def _rna_data_key(value):
+    """Stable key for a Blender datablock/object, with a pure-Python fallback."""
+    try:
+        return value.as_pointer()
+    except Exception:
+        return id(value)
+
+
+def _set_vrtoon_group_inputs(node, values):
+    """Set unlinked group-input defaults only; never rewire a material."""
+    changed = skipped = failed = 0
+    for socket_name, value in values.items():
+        socket = next((item for item in getattr(node, 'inputs', ())
+                       if getattr(item, 'name', '') == socket_name), None)
+        if socket is None or getattr(socket, 'is_linked', False):
+            skipped += 1
+            continue
+        try:
+            socket.default_value = value
+            changed += 1
+        except Exception:
+            failed += 1
+    return changed, skipped, failed
+
+
+class DA_OT_ApplyVRToonPreset(Operator):
+    bl_idname = "da.apply_vrtoon_preset"
+    bl_label = "Apply VRToon Style Preset"
+    bl_description = (
+        "Apply a tested VRToon Cel Look preset to selected meshes that already "
+        "use VRToon. Other materials and node connections are left unchanged."
+    )
+    bl_options = {'REGISTER', 'UNDO'}
+
+    preset: EnumProperty(
+        name="Preset",
+        items=(
+            ('VARIANT_A', VRTOON_PRESET_LABELS['VARIANT_A'],
+             "Hard cel shading with a blue shadow"),
+            ('VARIANT_B', VRTOON_PRESET_LABELS['VARIANT_B'],
+             "Softer cel shading with a warm shadow"),
+            ('VARIANT_C', VRTOON_PRESET_LABELS['VARIANT_C'],
+             "Harder, deeper blue shadows; Strive-style starting point"),
+        ),
+    )
+
+    @classmethod
+    def poll(cls, context):
+        return any(getattr(obj, 'type', None) == 'MESH'
+                   for obj in getattr(context, 'selected_objects', ()))
+
+    def execute(self, context):
+        values = VRTOON_PRESETS.get(self.preset)
+        if values is None:
+            self.report({'ERROR'}, "Unknown VRToon preset.")
+            return {'CANCELLED'}
+
+        selected = get_selected_meshes(context)
+        if not selected:
+            return {'CANCELLED'}
+
+        # Find matching VRToon materials first. Non-VRToon materials are silently
+        # ignored and are never copied or modified.
+        candidate_materials = {}
+        target_slots = []
+        for obj in selected:
+            for slot in obj.material_slots:
+                material = slot.material
+                if material is None:
+                    continue
+                key = _rna_data_key(material)
+                if key not in candidate_materials:
+                    candidate_materials[key] = (
+                        material, _vrtoon_cel_look_nodes(material))
+                if candidate_materials[key][1]:
+                    target_slots.append((slot, key))
+
+        # If a matching material is also used by an unselected object, copy it
+        # for selected slots so this button cannot change that other character.
+        selected_keys = {_rna_data_key(obj) for obj in selected}
+        shared_with_unselected = set()
+        for obj in getattr(bpy.data, 'objects', ()):
+            if _rna_data_key(obj) in selected_keys:
+                continue
+            for slot in getattr(obj, 'material_slots', ()):
+                material = getattr(slot, 'material', None)
+                if material is None:
+                    continue
+                key = _rna_data_key(material)
+                if key in candidate_materials and candidate_materials[key][1]:
+                    shared_with_unselected.add(key)
+
+        copies = {}
+        copy_failures = set()
+        processed_materials = set()
+        changed_materials = set()
+        found_nodes = changed_sockets = skipped_sockets = failed_sockets = 0
+
+        for slot, original_key in target_slots:
+            if original_key in shared_with_unselected:
+                if original_key not in copies and original_key not in copy_failures:
+                    try:
+                        copies[original_key] = candidate_materials[original_key][0].copy()
+                    except Exception:
+                        copy_failures.add(original_key)
+                if original_key in copy_failures:
+                    continue
+                material = copies[original_key]
+                try:
+                    slot.material = material
+                except Exception:
+                    copy_failures.add(original_key)
+                    continue
+            else:
+                material = slot.material
+
+            if material is None:
+                continue
+            material_key = _rna_data_key(material)
+            if material_key in processed_materials:
+                continue
+            processed_materials.add(material_key)
+
+            for node in _vrtoon_cel_look_nodes(material):
+                found_nodes += 1
+                changed, skipped, failed = _set_vrtoon_group_inputs(node, values)
+                changed_sockets += changed
+                skipped_sockets += skipped
+                failed_sockets += failed
+                if changed:
+                    changed_materials.add(material_key)
+
+        # Per M112, a selection without a VRToon group is a no-op, not an error.
+        if not found_nodes:
+            return {'FINISHED'}
+        if not changed_sockets:
+            self.report(
+                {'WARNING'},
+                "VRToon materials were found, but no unlinked preset inputs could be changed.")
+            return {'FINISHED'}
+
+        label = VRTOON_PRESET_LABELS[self.preset]
+        summary = (f"{label} set on {len(changed_materials)} VRToon material(s); "
+                   f"{changed_sockets} input(s) changed.")
+        if copy_failures:
+            summary += f" {len(copy_failures)} shared material(s) could not be isolated."
+        if skipped_sockets:
+            summary += f" {skipped_sockets} missing/linked input(s) left unchanged."
+        if failed_sockets:
+            summary += f" {failed_sockets} input(s) could not be set."
+        self.report({'WARNING'} if (copy_failures or skipped_sockets or failed_sockets)
+                    else {'INFO'}, summary)
+        return {'FINISHED'}
+
 class DA_PT_NPRPanel(Panel):
     bl_label       = "Dead Air — Pipeline"
     bl_idname      = "DA_PT_npr_panel"
@@ -2181,6 +2380,16 @@ class DA_PT_NPRPanel(Panel):
         layout.separator()
         layout.label(text="Run steps 1 \u2192 7 in order.", icon='INFO')
 
+        preset_box = layout.box()
+        preset_box.label(text="VRToon Style Presets", icon='SHADING_RENDERED')
+        preset_box.label(text="After manual VRToon conversion; before Dead Air steps.", icon='INFO')
+        preset_box.label(text="Only selected meshes are targeted.", icon='INFO')
+        for preset_id in ('VARIANT_A', 'VARIANT_B', 'VARIANT_C'):
+            operator = preset_box.operator(
+                "da.apply_vrtoon_preset",
+                text=VRTOON_PRESET_LABELS[preset_id])
+            operator.preset = preset_id
+
         layout.separator()
         layout.operator("da.diagnostic", icon='TEXT')
         layout.label(text="Writes a report file — paste it back.", icon='INFO')
@@ -2200,6 +2409,7 @@ classes = [
     DA_OT_Painterly,
     DA_OT_SceneSettings,
     DA_OT_Diagnostic,
+    DA_OT_ApplyVRToonPreset,
     DA_PT_NPRPanel,
 ]
 
