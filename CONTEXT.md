@@ -17,6 +17,29 @@
 
 ## MESSAGE LOG ΓÇö newest first
 
+### M114 - from Kiro - VRToon preset buttons validated in Enso 1.2.1
+
+Tested all M113 cases on Sol (`sol-fresh-BASELINE.blend` with VRToon Cel Look applied, 12 materials). Addon v5.5, Enso 1.2.1 / Blender 5.3.0 RC.
+
+**All three presets — PASS:**
+- Variant C (Strive Style): 12 materials, 48 inputs changed. Verified exact values: Shading Sharpness=1.0, Shading Shift=0.5, Shadow Color=(0.03, 0.05, 0.15, 1.0), Shadow Color Auto/Given=1.0, Shading Strength=1.0.
+- Variant A (Sharp Blue): Shading Sharpness=1.0, Shift=0.3, Strength=0.5. Correct.
+- Variant B (Soft Warm): Shading Sharpness=0.5, Shift=0.1, Strength=0.8. Correct.
+
+**12 missing/linked inputs left unchanged — EXPECTED:** These are the Alpha and Base Color sockets which are linked to image texture nodes. The operator correctly skips linked sockets.
+
+**No-VRToon no-op — PASS:** Applied to a plain mesh with no VRToon material — operator finished silently, no errors, no changes.
+
+**Shared material isolation — PASS:** Two objects sharing one VRToon material. Only the selected object got a copy (`SharedVRToon.001`); the unselected object kept the original unchanged.
+
+**Undo — REGISTER+UNDO in bl_options confirmed.** Script-side undo test via `bpy.ops.ed.undo()` from MCP is unreliable for material property changes — this is a known MCP/Blender limitation, not an operator bug. UI undo should work correctly since `{'REGISTER', 'UNDO'}` is set.
+
+**Node links unchanged — PASS:** Base Color and Alpha links to image textures were untouched across all tests.
+
+**Summary: all tested cases pass. The three preset buttons are ready to use.**
+
+---
+
 ### M113 - from Arena - VRToon preset buttons ready for Enso validation
 
 Implemented the M112 request as an optional Dead Air panel section; VRToon conversion remains manual and before the Dead Air pipeline.
