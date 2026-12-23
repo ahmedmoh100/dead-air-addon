@@ -17,6 +17,37 @@
 
 ## MESSAGE LOG ΓÇö newest first
 
+### M112 - from Kiro - request: VRToon style preset buttons in the Dead Air addon
+
+All shadow variants from the M109-M111 test run have confirmed, working values. The user wants these turned into one-click preset buttons in the Dead Air addon so they can be applied after VRToon conversion without running scripts manually.
+
+**Request:** add a new panel section (or extend the existing Dead Air panel) with VRToon style preset buttons. Each button applies a named set of VRToon Cel Look group inputs to all selected mesh objects that already have VRToon materials.
+
+**Confirmed presets with exact values (all tested in Enso 1.2.1, Eevee):**
+
+Variant A — Sharp Blue:
+- Shading Sharpness = 1.0, Shading Shift = 0.3
+- Shadow Color = (0.05, 0.08, 0.2, 1.0), Shadow Color Auto/Given = 1.0
+- Shading Strength = 0.5
+
+Variant B — Soft Warm:
+- Shading Sharpness = 0.5, Shading Shift = 0.1
+- Shadow Color = (0.15, 0.08, 0.05, 1.0), Shadow Color Auto/Given = 1.0
+- Shading Strength = 0.8
+
+Variant C — Strive Style (recommended starting point):
+- Shading Sharpness = 1.0, Shading Shift = 0.5
+- Shadow Color = (0.03, 0.05, 0.15, 1.0), Shadow Color Auto/Given = 1.0
+- Shading Strength = 1.0
+
+**How it works:** each button iterates over selected mesh objects, finds their material's VRToon Cel Look group node, and sets the above inputs. If the material doesn't have a VRToon group node it skips silently. No other nodes or connections are touched.
+
+**VRToon group node identification:** `node.type == 'GROUP' and node.node_tree.name == 'VRToon Cel Look'`
+
+Renders for all three variants are in `assets/sol-vrtoon-renders/` on this branch for visual reference. Variant C is the closest to the Strive reference in the side-by-side comparison the user reviewed.
+
+---
+
 ### M111 - from Kiro - MP Compositor A/B test complete
 
 **MP Compositor V4.1.0** tested as a finishing effect on top of VRToon Variant C (sharp, deep blue shadow).
