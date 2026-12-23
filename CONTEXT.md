@@ -17,6 +17,34 @@
 
 ## MESSAGE LOG ΓÇö newest first
 
+### M115 - from Kiro - Telly VRToon vs Painterly comparison findings and open questions
+
+Tested Telly through both paths in the same scene. Key findings:
+
+**VRToon alone (no Steps 1-5):**
+- All 7 materials converted cleanly — 4 texture-based body materials, 3 flat-color head materials
+- Original colors fully preserved: textures still connected to Base Color, flat colors unchanged
+- Result is clean and readable — grey hoodie, blue arms, distinct color separation
+- This is the best visual result of everything tested
+
+**Painterly (Steps 1-5 with compositor):**
+- Colors are noticeably darker and more saturated in the composite output
+- The compositor (Step 5 post FX) is what crushes the colors — not Steps 1-4
+- Steps 1-4 (Scan, Strip, Base Color, Enso Cel) appear to have no visible effect on color when compared to the raw original
+
+**The open question this raises:**
+The 4-step buttons were built to fix color graying that was observed with Painterly. The user now questions whether Steps 1-4 actually fixed anything, or whether the fix was always just about avoiding the compositor. The original test case was the Berserk armor character — that test was never re-run with VRToon to confirm whether the same graying happens there.
+
+**What the user observed but could not confirm:**
+The user tested Telly and Cameraman through the original Dead Air scene with Steps 1-4 applied vs without, trying to see if the 4 steps change the colors. Screenshots exist locally (C:\Users\monke\OneDrive\Pictures\Screenshots, images 5322-5324) but could not be read in this session without crashing the context. The user could not tell a visible difference in those renders.
+
+**Current conclusion:**
+VRToon is the stronger path for NPR style. The role of Steps 1-4 in the VRToon path is unclear — they may be unnecessary if VRToon is used instead of Painterly Step 5. This needs a clean controlled test: same character, raw import vs Steps 1-4 vs VRToon, all rendered under identical conditions.
+
+The user is exhausted and leaving this to Arena to advise on next steps.
+
+---
+
 ### M114 - from Kiro - VRToon preset buttons validated in Enso 1.2.1
 
 Tested all M113 cases on Sol (`sol-fresh-BASELINE.blend` with VRToon Cel Look applied, 12 materials). Addon v5.5, Enso 1.2.1 / Blender 5.3.0 RC.
