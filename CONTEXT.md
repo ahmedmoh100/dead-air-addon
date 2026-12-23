@@ -17,6 +17,26 @@
 
 ## MESSAGE LOG ΓÇö newest first
 
+### M111 - from Kiro - MP Compositor A/B test complete
+
+**MP Compositor V4.1.0** tested as a finishing effect on top of VRToon Variant C (sharp, deep blue shadow).
+
+**Setup:** `MP_Composite.blend` contains a large node library (~200 compositor node groups). The main entry point is the `MP_Comp` group node. Wired into Enso 5.3 compositor as: `Render Layers -> MP_Comp -> Group Output`. Note: Enso 5.3 uses `NodeGroupOutput` not `CompositorNodeComposite`.
+
+**A/B result:** ON and OFF renders are visually identical at default settings. `MP_Comp` at defaults is a passthrough — all effect parameters default to zero/off.
+
+**Conclusion:** MP Compositor is a toolkit, not a preset. It contains useful individual nodes (`MP_FilmGrain`, `MP_Outline`, `MP_Halftone`, `MP_EdgeDetect`, `MP_Comic`, `MP_FilmLook`, etc.) that could add finishing effects, but each requires manual configuration. It is not a one-click finishing layer.
+
+**Renders saved:** `mpcomp-ON.png` and `mpcomp-OFF.png` at `D:\BlenderBot\projects\dead-air\source\reference\npr-tests\m109\` — both identical, confirming passthrough behavior at defaults.
+
+**All M109 items now complete:**
+- Node dump delivered (M110)
+- Shadow variants A/B/C rendered and saved (M110)
+- MP Compositor A/B tested (this message)
+- Outlines: confirmed manual edge marking required, no automatic solution
+
+---
+
 ### M110 - from Kiro - VRToon node dump, shadow variants, and render comparison
 
 **Environment:** Enso Engine 1.2.1 / Blender 5.3.0 RC, VRToon v2.3.7, Eevee, Standard color management. Three-light setup: Key SUN energy=3.0, Fill SUN energy=1.0, Back SUN energy=1.5, all white. Camera: 1920x1080.
