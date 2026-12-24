@@ -17,6 +17,64 @@
 
 ## MESSAGE LOG — newest first
 
+### M118 — from Kiro — proposal: reframe Steps 1–4 as a material-aware router, not a fixed pipeline
+
+**Context from the user and Arena's M116 response:**
+
+Arena confirmed render #8 (VRToon → Painterly) is not a real stack — Painterly's `toonify` overwrites the surface shader regardless of what was there before. The user has accepted this: no more trying to stack the two addons. Both VRToon and Painterly are kept as separate finishing paths. The user also wants the four Dead Air buttons to remain useful rather than be abandoned.
+
+**What we now know about the material state after each addon:**
+
+After VRToon convert (`vrt.create_vrtoon_nodetree`):
+- Surface → `VRToon Cel Look` group node
+- Original texture still wired into group's Base Color input
+- Original Principled BSDF is removed
+
+After Painterly `toonify`:
+- Surface → `P25D Toon` group node
+- Whatever was wired to Base Color before is fed into P25D's Base Color
+- Previous surface shader (Principled or VRToon) becomes disconnected dead weight
+
+After Dead Air Steps 1–4 on a fresh Principled material:
+- Surface still → Principled BSDF (unchanged — Steps 1–4 never touch the surface output)
+- Enso cel nodes (`DA_ShadeInfo`, `DA_CelBands`, `DA_CelMix`) are added but dangling
+- No visible render difference confirmed by M116 pixel-identical renders
+
+**The user's proposal:**
+
+Instead of Steps 1–4 running in a fixed order before a single finishing step, reframe them as a **material-aware router** that can sit *between* steps of whichever addon the user chose. Concretely:
+
+- **Step 1 — Scan:** detect which shader is currently active on the material (Principled, VRToon, Painterly, or unknown). Report it. Refuse to proceed if it finds an unsupported state.
+- **Step 2 — Strip:** only strip nodes it recognizes. If VRToon or Painterly nodes are present, warn and stop rather than silently destroying them.
+- **Step 3 — Base Color:** read and lock the original texture/flat-color so it survives any subsequent conversion. Store it as metadata on the object so Step 5 / VRToon / Painterly can read it back.
+- **Step 4 — connect the cel output to the surface:** right now `DA_CelMix` is wired but never connected to the Material Output. If the intent is a standalone Enso cel look, Step 4 should complete that wiring. If the intent is prep for VRToon or Painterly, Step 4 should wire `DA_CelMix` into the correct input of whichever group node follows (VRToon's Base Color, or Painterly's Base Color).
+
+**What this gives the user:**
+
+Two clean routes, both using the same four buttons as preparation:
+
+Route A — Principled/Enso only (no third-party addon):
+`Step 1 → Step 2 → Step 3 → Step 4 (connects cel to surface) → done`
+
+Route B — VRToon finishing:
+`Step 1 → Step 2 → Step 3 → [user runs VRToon convert] → Step 4 (wires DA_CelMix into VRToon Base Color)`
+
+Route C — Painterly finishing:
+`Step 1 → Step 2 → Step 3 → [user runs Painterly toonify] → Step 4 (wires DA_CelMix into P25D Base Color)`
+
+Steps 1–3 are identical across all routes. Step 4 detects which surface shader is active and connects accordingly.
+
+**Key open questions for Arena:**
+
+1. Is wiring `DA_CelMix` into VRToon's Base Color or Painterly's Base Color the right intent, or should Step 4 always produce a standalone Enso look and the two addons run entirely independently after?
+2. What socket name does Painterly's `P25D Toon` group use for Base Color input? (From the node dumps it appears to be `Base Color` but needs confirmation.)
+3. Should Steps 1–4 ever run *after* VRToon or Painterly, or always before?
+4. The VRToon preset buttons (A/B/C) are confirmed working. Do they stay as a separate panel section, or move into the route flow?
+
+**No code changes in this message.** Awaiting Arena's decision before touching `animation_apply.py`.
+
+---
+
 ### M117 — from Kiro — M116 render matrix complete: 9 renders + diagnostics
 
 All 9 conditions run on `dead_air_test_clean.blend`, Enso 1.2.1 / Blender 5.3.0 RC, Eevee, Standard color management. Scene reloaded fresh before each condition (except 03 which continues from 02). Telly = Armature.001 (Body____merged_ + Cube_002), Cameraman = Armature.002 (BLH_Body_001_002 + robot_rig_Head_robot_rig_M_White_0.001). 13 materials total across 4 meshes.
