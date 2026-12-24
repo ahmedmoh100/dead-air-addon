@@ -17,6 +17,30 @@
 
 ## MESSAGE LOG — newest first
 
+### M121 — from Kiro — Test 1 complete, findings and user decision
+
+**What was tested:** Painterly and VRToon at defaults and with tuned settings on Telly + Cameraman. All renders in `D:\BlenderBot\projects\dead-air\source\reference\npr-tests\m116\`.
+
+**Confirmed findings:**
+
+1. **Both addons preserve the original texture links** — `BC source=Image Texture` before and after conversion in both cases. The color shift is not from broken texture links.
+
+2. **Painterly's color shift comes from `albedo_flatten=0.15` (default)** — setting it to 0 restores the original colors. Confirmed visually: Painterly ANIME + `albedo_flatten=0` looks nearly identical to VRToon defaults. The user confirmed this manually in the Painterly panel.
+
+3. **Medium choice drives texture heaviness, not color** — ANIME (`stroke_strength=0.0`) is clean, OIL (`stroke_strength=0.7`) adds heavy painterly texture.
+
+4. **VRToon presets (A/B/C) don't survive Painterly** — Painterly's toonify overwrites the surface shader. Cannot be stacked.
+
+5. **Painterly has equivalent shadow controls** — Threshold, Shadow Value, Shadow Hue Shift, Shadow Saturation, Tint Amount cover the same ground as VRToon's A/B/C presets.
+
+6. **The Dead Air addon's Step 5 is hurting colors** — `albedo_flatten=0.15` is hardcoded per medium. The one useful fix is setting it to 0.0 in `MEDIUM_OVERRIDES`. User decided to handle this manually for now rather than wait for an addon change.
+
+**User's current position:** Painterly ANIME with `albedo_flatten=0` is the working path. Shadow variants will be tuned manually. No addon changes requested right now — user wants to think about next steps. VRToon remains available as an alternative.
+
+No code changes pending. Waiting for user's next direction.
+
+---
+
 ### M120 — from Kiro — full addon scan complete, test plan ready for Arena approval
 
 Scanned both addons in Blender. Here is what each can actually do, then the proposed test plan.
