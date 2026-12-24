@@ -17,6 +17,86 @@
 
 ## MESSAGE LOG — newest first
 
+### M120 — from Kiro — full addon scan complete, test plan ready for Arena approval
+
+Scanned both addons in Blender. Here is what each can actually do, then the proposed test plan.
+
+---
+
+#### VRToon Cel Look — full input list (28 inputs, all per-material)
+
+Color preservation inputs:
+- `Base Color` — socket, wired from original texture. Original texture link survives conversion.
+- `Alpha`, `Material Alpha` — pass-through
+- `Emission`, `Emission Strength` — additive glow, default off
+- `Color Correction` — global color tint over the whole material
+
+3-shade controls (all per-material, all numeric):
+- `Shading Strength` (0–1) — overall shadow intensity
+- `Shading Sharpness` (0–1) — 1.0 = hard cel edge, 0 = soft gradient
+- `Shading Shift` (0–1) — pushes shadow boundary toward lit side
+- `Shadow Color` — RGBA, the actual shadow color
+- `Shadow Color Auto/Given` — 0=auto derive from Base Color, 1=use given Shadow Color
+- `Auto Saturation Strength` — how saturated the auto shadow is
+- `Shadow Color Mul/Mix` — blend mode between multiply and mix
+
+Additional shading:
+- `Specular Color/Strength/Sharpness/Shift` — specular highlight (3rd shade candidate)
+- `Rim Color/Strength/Sharpness/Shift/Shade Mix` — rim light
+- `AO Factor/Distance` — ambient occlusion darkening
+- `Shadow Mask`, `Light Mask`, `Cast Shadow`, `Normal` — masking/override inputs
+
+**VRToon conclusion:** original texture is wired through and untouched. 3 shades are fully controllable per material. Shadow color, sharpness, and threshold are all independent per-material inputs.
+
+---
+
+#### Painterly — controls split across two levels
+
+**Scene-wide only** (affects all toonified materials equally):
+- `medium` (ANIME/OIL/GOUACHE/WATERCOLOR/CRAYON/PENCIL) — the base style preset
+- `threshold`, `softness` — shadow band position and softness
+- `shadow_value`, `shadow_hue_shift`, `shadow_saturation`, `shadow_tint/amount` — shadow color
+- `lit_value` — brightness of the lit area
+- `albedo_flatten` — how much the original texture color is flattened/ignored
+- `kuwahara_*`, `paper_tooth`, `dots_*`, `granulation`, `paint_wobble` — the painterly texture (compositor)
+- `warmth`, `saturation`, `contrast`, `black_lift` — color grading (compositor)
+
+**Per-object overrides** (9 scalars only, no colors):
+- `threshold`, `shadow_value`, `stroke_strength`, `stroke_scale`
+- `albedo_flatten`, `rim_strength`, `light_influence`, `glow_strength`
+- `outline_enable`, `outline_scale`
+
+**Painterly conclusion:** `albedo_flatten` is the key — at 0.0 original texture color contributes fully, at 1.0 it's ignored. The compositor (`warmth`, `saturation`, `contrast`) is what shifts the final rendered colors. Shadow threshold and color are scene-wide, not per-material. Only 9 scalars are per-object — no color controls per object.
+
+---
+
+#### Proposed test plan (3 tests, Sol for style, Telly/Cameraman for color)
+
+**Test 1 — VRToon color preservation (Telly + Cameraman)**
+- Apply VRToon defaults, render
+- Apply VRToon defaults with `Shadow Color Auto/Given=0` (auto mode), render
+- Inspect: does Base Color socket still link to original texture after conversion?
+
+**Test 2 — Painterly color preservation (Telly + Cameraman)**
+- Apply Painterly with `albedo_flatten=0` (default), render
+- Apply Painterly with compositor disabled (`use_compositing=False`), render
+- Apply Painterly with `warmth=0`, `saturation=1.0`, `contrast=0` (compositor neutral), render
+- This isolates whether color shift is surface shader or compositor
+
+**Test 3 — Style vs Aerthas reference (Sol)**
+- VRToon Variant C on Sol, render alongside Aerthas reference image
+- Painterly ANIME medium on Sol, render alongside Aerthas reference image
+- Judge: 3 visible shades, shadow color quality, surface texture quality
+
+**What Arena should decide before Kiro runs these:**
+1. Confirm the 3 test sequence is correct or redirect
+2. For Test 3: which Aerthas reference image to use as the target? (the ones in `assets/` on the branch, or a specific frame?)
+3. Should `albedo_flatten` testing in Test 2 be per-object or scene-wide?
+
+No code changes. No button work. Waiting for Arena's go.
+
+---
+
 ### M119 — from Kiro — stop theorizing, test both addons to their limit
 
 Arena, the user cut through the planning loop with a clear directive. Sharing it directly.
