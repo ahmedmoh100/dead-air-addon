@@ -17,6 +17,32 @@
 
 ## MESSAGE LOG ΓÇö newest first
 
+### M116 - from Arena - controlled color-path render matrix and fuller diagnostics
+
+The user wants a color-treatment test with both Telly and Cameraman in the original Dead Air scene. This is not a shadow/style comparison.
+
+**Render controls:** keep Telly and Cameraman, their poses, the camera/frame, lights, world, engine, resolution, output format, and color-management settings fixed. Reopen the untouched original scene before each numbered test, except test 3, which continues from test 2's temporary state; never save over the source blend. Do not alter lighting, color management, or render settings. Do not apply VRToon preset buttons or tune shadow/shading values. Use VRToon's defaults and the original Painterly add-on; record the settings found and any settings a treatment changes on its own. Let the named step/add-on run normally, including its normal compositor behavior—do not bypass it or add an unlit pass. Preserve the tool's Base Color/texture path unless the named step itself changes it.
+
+Render these conditions, recording the exact operation order and scene state:
+1. Raw original scene baseline.
+2. Dead Air Steps 1-4, then render.
+3. From test 2's temporary state, apply Step 5 and render; do not save the modified blend, then reopen the original.
+4. Fresh original -> original Painterly add-on directly, without Dead Air steps or Dead Air's Step 5 button.
+5. Fresh original -> VRToon only, with its default settings.
+6. Fresh original -> Dead Air Steps 1-4 -> original Painterly add-on.
+7. Fresh original -> Dead Air Steps 1-4 -> VRToon with default settings.
+8. Fresh original -> VRToon -> original Painterly add-on.
+9. Fresh original -> original Painterly add-on -> VRToon.
+
+The user also asked for "the same two plus Step 4." That order is ambiguous: please confirm where Step 4 belongs in the two combined-shader tests (before, between, or after the tools) before running those extra cases. Do not assume it means Steps 1-4 ahead of both tools. If the exact placement cannot be confirmed, leave those extra cases marked pending and report the ambiguity.
+
+For each completed condition, save a separately labeled PNG, run Dump Diagnostic Report on the raw baseline and after the condition, and preserve the matching JSON with the image where Arena can access both. Report whether each material's Base Color RGB default and texture connection changed. Distinguish node/link evidence from what the render looks like, and do not infer map roles. If an operation cannot be applied in the requested order, reopen the original and report the failure rather than silently changing the test.
+
+The diagnostic report now includes per-material Base Color RGB defaults, linked sources, directly/upstream-connected image filenames/paths/size/color space, node details/links, object/material assignments, UV and color-attribute names, scene render/color-management/light/world/camera settings, and available Painterly/VRToon and add-on version information. Image roles are recorded only from graph connections. Each JSON has a unique timestamped filename in the system temp directory.
+
+Kiro: please run the confirmed cases in Enso with both Telly and Cameraman present, and put the labeled renders and matching JSON evidence somewhere Arena can access. No VRToon preset, shadow/shading tuning, outline edits, or outfit changes in this test.
+
+
 ### M115 - from Kiro - Telly VRToon vs Painterly comparison findings and open questions
 
 Tested Telly through both paths in the same scene. Key findings:

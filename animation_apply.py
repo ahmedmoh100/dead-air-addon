@@ -2020,8 +2020,417 @@ def _has_toon_group(mat):
         return False
 
 
+def _has_vrtoon_group(mat):
+    try:
+        return any(n.type == 'GROUP' and n.node_tree
+                   and n.node_tree.name == VRTOON_CEL_LOOK_GROUP_NAME
+                   for n in mat.node_tree.nodes)
+    except Exception:
+        return False
+
+
+def _diagnostic_key(value):
+    try:
+        return value.as_pointer()
+    except Exception:
+        return id(value)
+
+
+def _diagnostic_value(value):
+    """Convert Blender scalar/vector/enum values to JSON-safe Python values."""
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, bytes):
+        return value.decode('utf-8', errors='replace')
+    if isinstance(value, (set, frozenset)):
+        return sorted((_diagnostic_value(item) for item in value), key=str)
+    try:
+        return [_diagnostic_value(item) for item in value]
+    except Exception:
+        try:
+            return str(value)
+        except Exception:
+            return None
+
+
+def _diagnostic_rna_settings(owner):
+    """Snapshot scalar RNA settings without serializing linked Blender IDs."""
+    result = {}
+    properties = getattr(getattr(owner, 'bl_rna', None), 'properties', ())
+    for prop in properties:
+        name = getattr(prop, 'identifier', '')
+        if not name or name == 'rna_type':
+            continue
+        if getattr(prop, 'type', '') in {'POINTER', 'COLLECTION'}:
+            continue
+        try:
+            value = getattr(owner, name)
+        except Exception:
+            continue
+        if callable(value):
+            continue
+        result[name] = _diagnostic_value(value)
+    return result
+
+
+def _diagnostic_link(link):
+    source = getattr(link, 'from_node', None)
+    target = getattr(link, 'to_node', None)
+    return {
+        'from_node': getattr(source, 'name', None),
+        'from_node_type': getattr(source, 'bl_idname', None),
+        'from_socket': getattr(getattr(link, 'from_socket', None), 'name', None),
+        'to_node': getattr(target, 'name', None),
+        'to_node_type': getattr(target, 'bl_idname', None),
+        'to_socket': getattr(getattr(link, 'to_socket', None), 'name', None),
+    }
+
+
+def _diagnostic_socket(socket):
+    try:
+        default_value = _diagnostic_value(socket.default_value)
+    except Exception:
+        default_value = None
+    return {
+        'name': getattr(socket, 'name', None),
+        'identifier': getattr(socket, 'identifier', None),
+        'type': getattr(socket, 'type', None),
+        'default_value': default_value,
+        'is_linked': bool(getattr(socket, 'is_linked', False)),
+        'links': [_diagnostic_link(link)
+                  for link in getattr(socket, 'links', ())],
+    }
+
+
+def _diagnostic_image(image):
+    if image is None:
+        return None
+    filepath = getattr(image, 'filepath', '') or ''
+    try:
+        filepath_abs = bpy.path.abspath(filepath) if filepath else ''
+    except Exception:
+        filepath_abs = filepath
+    try:
+        packed = getattr(image, 'packed_file', None) is not None
+    except Exception:
+        packed = False
+    try:
+        packed = packed or len(getattr(image, 'packed_files', ())) > 0
+    except Exception:
+        pass
+    color_space = getattr(getattr(image, 'colorspace_settings', None), 'name', None)
+    return {
+        'name': getattr(image, 'name', None),
+        'filename': os.path.basename(filepath) if filepath else getattr(image, 'name', None),
+        'filepath': filepath,
+        'filepath_abs': filepath_abs,
+        'size': _diagnostic_value(getattr(image, 'size', None)),
+        'color_space': color_space,
+        'packed': bool(packed),
+    }
+
+
+def _diagnostic_node(node):
+    node_tree = getattr(node, 'node_tree', None)
+    info = {
+        'name': getattr(node, 'name', None),
+        'label': getattr(node, 'label', None),
+        'type': getattr(node, 'type', None),
+        'bl_idname': getattr(node, 'bl_idname', None),
+        'node_tree': getattr(node_tree, 'name', None),
+        'image': _diagnostic_image(getattr(node, 'image', None)),
+        'inputs': [_diagnostic_socket(socket)
+                   for socket in getattr(node, 'inputs', ())],
+        'outputs': [_diagnostic_socket(socket)
+                    for socket in getattr(node, 'outputs', ())],
+    }
+    settings = {}
+    for name in ('operation', 'blend_type', 'data_type', 'mode', 'projection',
+                 'interpolation', 'extension', 'uv_map', 'attribute_name',
+                 'layer_name', 'is_active_output', 'mute', 'use_clamp'):
+        try:
+            value = getattr(node, name)
+        except Exception:
+            continue
+        if isinstance(value, (str, bool, int, float)):
+            settings[name] = value
+    if settings:
+        info['settings'] = settings
+    return info
+
+
+def _diagnostic_upstream_images(node):
+    """List image nodes connected upstream without assigning them map semantics."""
+    visited = set()
+    images = {}
+
+    def visit(current):
+        if current is None:
+            return
+        key = _diagnostic_key(current)
+        if key in visited:
+            return
+        visited.add(key)
+        image = getattr(current, 'image', None)
+        if getattr(current, 'type', '') == 'TEX_IMAGE' and image is not None:
+            info = _diagnostic_image(image)
+            images[(info.get('name'), info.get('filepath'))] = info
+        for socket in getattr(current, 'inputs', ()):
+            for link in getattr(socket, 'links', ()):
+                visit(getattr(link, 'from_node', None))
+
+    visit(node)
+    return list(images.values())
+
+
+def _diagnostic_base_color(tree):
+    """Report Base/Base Color inputs, defaults, direct sources, and upstream images."""
+    inputs = []
+    rgb_defaults = []
+    direct_images = {}
+    upstream_images = {}
+    if tree is None:
+        return {
+            'inputs': inputs,
+            'rgb_defaults': rgb_defaults,
+            'direct_image_sources': [],
+            'upstream_image_nodes': [],
+        }
+
+    for node in getattr(tree, 'nodes', ()):
+        for socket in getattr(node, 'inputs', ()):
+            socket_name = (getattr(socket, 'name', '') or '').strip()
+            if socket_name.casefold() not in {'base color', 'base'}:
+                continue
+            try:
+                raw_value = socket.default_value
+                value = _diagnostic_value(raw_value)
+            except Exception:
+                value = None
+            if isinstance(value, list) and len(value) >= 3:
+                rgb = value[:3]
+                if rgb not in rgb_defaults:
+                    rgb_defaults.append(rgb)
+            sources = []
+            for link in getattr(socket, 'links', ()):
+                source = getattr(link, 'from_node', None)
+                source_socket = getattr(link, 'from_socket', None)
+                direct_image = None
+                if getattr(source, 'type', '') == 'TEX_IMAGE':
+                    direct_image = _diagnostic_image(getattr(source, 'image', None))
+                    if direct_image:
+                        direct_images[(direct_image.get('name'),
+                                       direct_image.get('filepath'))] = direct_image
+                upstream = _diagnostic_upstream_images(source)
+                for image_info in upstream:
+                    upstream_images[(image_info.get('name'),
+                                     image_info.get('filepath'))] = image_info
+                sources.append({
+                    'node': getattr(source, 'name', None),
+                    'node_type': getattr(source, 'bl_idname', None),
+                    'socket': getattr(source_socket, 'name', None),
+                    'direct_image': direct_image,
+                    'upstream_image_nodes': upstream,
+                })
+            inputs.append({
+                'node': getattr(node, 'name', None),
+                'node_type': getattr(node, 'bl_idname', None),
+                'node_tree': getattr(getattr(node, 'node_tree', None), 'name', None),
+                'socket': socket_name,
+                'identifier': getattr(socket, 'identifier', None),
+                'default_value': value,
+                'is_linked': bool(getattr(socket, 'is_linked', False)),
+                'sources': sources,
+            })
+
+    return {
+        'inputs': inputs,
+        'rgb_defaults': rgb_defaults,
+        'direct_image_sources': list(direct_images.values()),
+        'upstream_image_nodes': list(upstream_images.values()),
+    }
+
+
+def _diagnostic_material(material, slot_index=None):
+    tree = getattr(material, 'node_tree', None)
+    nodes = list(getattr(tree, 'nodes', ())) if tree else []
+    images = []
+    for node in nodes:
+        if getattr(node, 'type', '') != 'TEX_IMAGE':
+            continue
+        images.append({
+            'node': getattr(node, 'name', None),
+            'label': getattr(node, 'label', None),
+            'image': _diagnostic_image(getattr(node, 'image', None)),
+        })
+    try:
+        diffuse_color = _diagnostic_value(material.diffuse_color)
+    except Exception:
+        diffuse_color = None
+    result = {
+        'name': getattr(material, 'name', None),
+        'users': getattr(material, 'users', None),
+        'use_nodes': bool(getattr(material, 'use_nodes', False)),
+        'diffuse_color': diffuse_color,
+        'surface_render_method': getattr(material, 'surface_render_method', None),
+        'blend_method': getattr(material, 'blend_method', None),
+        'toonified': _has_toon_group(material),
+        'vrtoonified': _has_vrtoon_group(material),
+        'toonmask_aov': _has_da_toonmask_output(material),
+        'toonmask_aov_writer_valid': _da_toonmask_writer_is_valid(material),
+        'node_tree_name': getattr(tree, 'name', None),
+        'node_tree_type': _node_tree_kind(tree) if tree else None,
+        'nodes': len(nodes),
+        'node_details': [_diagnostic_node(node) for node in nodes],
+        'links': [_diagnostic_link(link)
+                  for link in getattr(tree, 'links', ())] if tree else [],
+        'image_textures': images,
+        'base_color': _diagnostic_base_color(tree),
+    }
+    if slot_index is not None:
+        result['slot_index'] = slot_index
+    return result
+
+
+def _diagnostic_mesh_layers(mesh):
+    uv_layers = []
+    uv_collection = getattr(mesh, 'uv_layers', ()) if mesh else ()
+    for layer in uv_collection or ():
+        uv_layers.append({
+            'name': getattr(layer, 'name', None),
+            'active': bool(getattr(layer, 'active', False)),
+            'active_render': bool(getattr(layer, 'active_render', False)),
+        })
+    color_attributes = []
+    attributes = (getattr(mesh, 'color_attributes', ()) or ()) if mesh else ()
+    for attribute in attributes:
+        color_attributes.append({
+            'name': getattr(attribute, 'name', None),
+            'domain': getattr(attribute, 'domain', None),
+            'data_type': getattr(attribute, 'data_type', None),
+        })
+    return uv_layers, color_attributes
+
+
+def _diagnostic_scene(context):
+    scene = context.scene
+    render = scene.render
+    view = scene.view_settings
+    image_settings = getattr(render, 'image_settings', None)
+    world = getattr(scene, 'world', None)
+    world_tree = getattr(world, 'node_tree', None) if world else None
+    lights = []
+    for obj in scene.objects:
+        if getattr(obj, 'type', None) != 'LIGHT':
+            continue
+        data = getattr(obj, 'data', None)
+        lights.append({
+            'name': getattr(obj, 'name', None),
+            'type': getattr(data, 'type', None),
+            'energy': getattr(data, 'energy', None),
+            'color': _diagnostic_value(getattr(data, 'color', None)),
+            'use_shadow': getattr(data, 'use_shadow', None),
+            'location': _diagnostic_value(getattr(obj, 'location', None)),
+            'rotation_euler': _diagnostic_value(getattr(obj, 'rotation_euler', None)),
+            'object_settings': _diagnostic_rna_settings(obj),
+            'data_settings': _diagnostic_rna_settings(data),
+        })
+    world_info = None
+    if world:
+        world_info = {
+            'name': getattr(world, 'name', None),
+            'color': _diagnostic_value(getattr(world, 'color', None)),
+            'settings': _diagnostic_rna_settings(world),
+            'use_nodes': bool(getattr(world, 'use_nodes', False)),
+            'nodes': [_diagnostic_node(node)
+                      for node in getattr(world_tree, 'nodes', ())],
+            'links': [_diagnostic_link(link)
+                      for link in getattr(world_tree, 'links', ())],
+        }
+    camera = getattr(scene, 'camera', None)
+    camera_info = None
+    if camera:
+        camera_info = {
+            'name': getattr(camera, 'name', None),
+            'type': getattr(camera, 'type', None),
+            'location': _diagnostic_value(getattr(camera, 'location', None)),
+            'rotation_euler': _diagnostic_value(getattr(camera, 'rotation_euler', None)),
+            'object_settings': _diagnostic_rna_settings(camera),
+            'data_settings': _diagnostic_rna_settings(getattr(camera, 'data', None)),
+        }
+    display = getattr(scene, 'display_settings', None)
+    return {
+        'name': getattr(scene, 'name', None),
+        'blend_filepath': getattr(bpy.data, 'filepath', ''),
+        'is_saved': bool(getattr(bpy.data, 'filepath', '')),
+        'frame_current': getattr(scene, 'frame_current', None),
+        'camera': camera_info,
+        'world': world_info,
+        'render': {
+            'engine': getattr(render, 'engine', None),
+            'resolution_x': getattr(render, 'resolution_x', None),
+            'resolution_y': getattr(render, 'resolution_y', None),
+            'resolution_percentage': getattr(render, 'resolution_percentage', None),
+            'filepath': getattr(render, 'filepath', None),
+            'film_transparent': getattr(render, 'film_transparent', None),
+            'use_compositing': getattr(render, 'use_compositing', None),
+            'use_nodes': getattr(scene, 'use_nodes', None),
+            'file_format': getattr(image_settings, 'file_format', None),
+            'color_mode': getattr(image_settings, 'color_mode', None),
+            'all_settings': _diagnostic_rna_settings(render),
+            'image_settings': _diagnostic_rna_settings(image_settings),
+        },
+        'color_management': {
+            'display_device': getattr(display, 'display_device', None),
+            'view_transform': getattr(view, 'view_transform', None),
+            'look': getattr(view, 'look', None),
+            'exposure': getattr(view, 'exposure', None),
+            'gamma': getattr(view, 'gamma', None),
+            'display_settings': _diagnostic_rna_settings(display),
+            'view_settings': _diagnostic_rna_settings(view),
+        },
+        'lights': lights,
+    }
+
+
+def _diagnostic_addons():
+    """Report enabled Painterly/VRToon add-on modules and versions when exposed."""
+    result = {'painterly': [], 'vrtoon': []}
+    try:
+        preferences = getattr(getattr(bpy, 'context', None), 'preferences', None)
+        addons = getattr(preferences, 'addons', ())
+    except Exception:
+        addons = ()
+
+    for addon in addons or ():
+        module_name = str(getattr(addon, 'module', '') or '')
+        normalized = module_name.casefold().replace('_', '')
+        targets = []
+        if 'painterly' in normalized:
+            targets.append('painterly')
+        if 'vrtoon' in normalized:
+            targets.append('vrtoon')
+        if not targets:
+            continue
+
+        info = {'module': module_name, 'enabled': True, 'version': None}
+        try:
+            module = __import__(module_name, fromlist=['*'])
+            version = getattr(module, '__version__', None)
+            if version is None:
+                addon_info = getattr(module, 'bl_info', {})
+                if isinstance(addon_info, dict):
+                    version = addon_info.get('version')
+            info['version'] = _diagnostic_value(version)
+        except Exception as exc:
+            info['version_error'] = str(exc)
+        for target in targets:
+            result[target].append(info.copy())
+    return result
+
+
 def _collect_diagnostic(context):
-    """Return a plain dict; json.dumps() of this is the whole report."""
+    """Return a read-only snapshot of scene, material, color, and render data."""
     sc = context.scene
     p = getattr(sc, 'p25d', None)
 
@@ -2029,8 +2438,7 @@ def _collect_diagnostic(context):
         if p is None:
             return None
         try:
-            v = getattr(p, name)
-            return list(v) if hasattr(v, '__len__') and not isinstance(v, str) else v
+            return _diagnostic_value(getattr(p, name))
         except Exception:
             return None
 
@@ -2042,7 +2450,7 @@ def _collect_diagnostic(context):
         'shadow_value': _p('shadow_value'),
         'threshold': _p('threshold'),
         'rim_strength': _p('rim_strength'),
-        'users_collection': None,
+        'all_settings': _diagnostic_rna_settings(p) if p else {},
     }
 
     ng = getattr(sc, 'compositing_node_group', None)
@@ -2065,6 +2473,11 @@ def _collect_diagnostic(context):
         'group_name': getattr(ng, 'name', None),
         'group_type': _node_tree_kind(ng) if ng else None,
         'nodes': len(ng.nodes) if ng else 0,
+        'node_details': [_diagnostic_node(node)
+                         for node in getattr(ng, 'nodes', ())],
+        'links': [_diagnostic_link(link)
+                  for link in getattr(ng, 'links', ())],
+        'scene_use_nodes': getattr(sc, 'use_nodes', None),
         'use_compositing': use_compositing,
         'scope_mask_wired': mask_wired,
         'scope_mask_enabled': mask_wired and use_compositing,
@@ -2077,28 +2490,48 @@ def _collect_diagnostic(context):
     }
 
     objs = []
+    materials_by_key = {}
     for o in sc.objects:
         if o.type != 'MESH':
             continue
         ov = getattr(o, 'p25d_obj', None)
         mats = []
-        for slot in o.material_slots:
+        for slot_index, slot in enumerate(o.material_slots):
             m = slot.material
             if not m:
+                mats.append({'slot_index': slot_index, 'name': None, 'empty': True})
                 continue
+            key = _diagnostic_key(m)
+            if key not in materials_by_key:
+                materials_by_key[key] = _diagnostic_material(m)
+                materials_by_key[key]['object_slots'] = []
+            materials_by_key[key]['object_slots'].append({
+                'object': o.name,
+                'slot_index': slot_index,
+            })
             mats.append({
+                'slot_index': slot_index,
                 'name': m.name,
                 'users': m.users,
                 'toonified': _has_toon_group(m),
+                'vrtoonified': _has_vrtoon_group(m),
                 'toonmask_aov': _has_da_toonmask_output(m),
                 'toonmask_aov_writer_valid': _da_toonmask_writer_is_valid(m),
                 'nodes': len(m.node_tree.nodes) if m.node_tree else 0,
             })
+        uv_layers, color_attributes = _diagnostic_mesh_layers(o.data)
         objs.append({
             'name': o.name,
+            'type': o.type,
             'selected': bool(o.select_get()) if hasattr(o, 'select_get') else None,
             'visible': bool(o.visible_get()) if hasattr(o, 'visible_get') else None,
             'hide_render': bool(o.hide_render),
+            'parent': getattr(getattr(o, 'parent', None), 'name', None),
+            'location': _diagnostic_value(getattr(o, 'location', None)),
+            'rotation_euler': _diagnostic_value(getattr(o, 'rotation_euler', None)),
+            'scale': _diagnostic_value(getattr(o, 'scale', None)),
+            'uv_layers': uv_layers,
+            'color_attributes': color_attributes,
             'p25d_skip': bool(o.get('p25d_skip')) if hasattr(o, 'get') else None,
             'da_medium': o.get('da_medium') if hasattr(o, 'get') else None,
             'da_preset': o.get('da_preset') if hasattr(o, 'get') else None,
@@ -2106,52 +2539,92 @@ def _collect_diagnostic(context):
             'seeded': bool(ov.get('_seeded')) if ov and hasattr(ov, 'get') else None,
             'ov_stroke_strength': getattr(ov, 'stroke_strength', None) if ov else None,
             'ov_shadow_value': getattr(ov, 'shadow_value', None) if ov else None,
+            'p25d_obj_settings': _diagnostic_rna_settings(ov) if ov else {},
             'materials': mats,
         })
 
     try:
         import bl_ext.user_default.painterly_25d as _p25d_mod
-        pv = getattr(_p25d_mod, '__version__', None) or 'installed'
+        pv = getattr(_p25d_mod, '__version__', None)
+        if pv is None:
+            painterly_info = getattr(_p25d_mod, 'bl_info', {})
+            if isinstance(painterly_info, dict):
+                pv = painterly_info.get('version')
+        pv = _diagnostic_value(pv) if pv is not None else 'installed'
     except Exception as e:
         pv = f'NOT FOUND: {e}'
 
+    addon_modules = _diagnostic_addons()
+    vrtoon_group_material_count = sum(
+        1 for material in materials_by_key.values()
+        if material.get('vrtoonified'))
+
     return {
+        'diagnostic_schema_version': 2,
+        'captured_at': __import__('time').strftime('%Y-%m-%dT%H:%M:%S%z'),
         'addon_version': tuple(bl_info.get('version', ())),
         'blender_version': tuple(bpy.app.version),
+        'blender_version_string': getattr(bpy.app, 'version_string', None),
+        'scene': _diagnostic_scene(context),
         'scene_p25d': scene_p25d,
         'post': post,
         'objects': objs,
+        'materials': list(materials_by_key.values()),
         'painterly': pv,
+        'addons': addon_modules,
+        'vrtoon': {
+            'material_group_present': vrtoon_group_material_count > 0,
+            'material_group_material_count': vrtoon_group_material_count,
+            'enabled_addons': addon_modules['vrtoon'],
+        },
     }
 
 
 class DA_OT_Diagnostic(Operator):
     bl_idname  = "da.diagnostic"
     bl_label   = "Dump Diagnostic Report"
-    bl_description = ("Write a plain-text snapshot of the scene to the console and to a file. "
-                      "Paste it back so the fix does not have to be guessed from a screenshot.")
+    bl_description = (
+        "Write scene/render settings, mesh UVs, and per-material base colors, "
+        "image files, node sockets, and links to JSON and the console.")
 
     def execute(self, context):
         import json
         import tempfile
+        import time
+
         data = _collect_diagnostic(context)
+        safe_scene = ''.join(
+            char if char.isalnum() or char in '-_' else '_'
+            for char in context.scene.name)
+        stamp = (time.strftime('%Y%m%d_%H%M%S')
+                 + f"_{int((time.time() % 1) * 1000000):06d}")
+        path = os.path.join(
+            tempfile.gettempdir(),
+            f"dead_air_diagnostic_{safe_scene}_{stamp}.json")
+        data['diagnostic_output'] = path
         text = json.dumps(data, indent=2, default=str)
 
-        # 1. print it — visible in Window > Toggle System Console
+        # Print the same complete report to Window > Toggle System Console.
         print("\n===== DEAD AIR DIAGNOSTIC =====")
         print(text)
         print("===== END DEAD AIR DIAGNOSTIC =====\n")
 
-        # 2. also save a file so it can be opened / attached
-        path = None
         try:
-            path = os.path.join(tempfile.gettempdir(), 'dead_air_diagnostic.json')
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write(text)
+            with open(path, 'w', encoding='utf-8') as report_file:
+                report_file.write(text)
         except Exception as e:
             self.report({'WARNING'}, f"Could not write the file: {e}")
+            return {'FINISHED'}
 
-        lines = sum(1 for o in data['objects'] if any(m['toonified'] for m in o['materials']))
+        toonified_objects = sum(
+            1 for obj in data['objects']
+            if any(material.get('toonified') for material in obj['materials']))
+        material_count = len(data['materials'])
+        base_color_inputs = sum(
+            len(material.get('base_color', {}).get('inputs', ()))
+            for material in data['materials'])
+        image_nodes = sum(len(material.get('image_textures', ()))
+                          for material in data['materials'])
         mask_objects = len(data['post']['scope_mask_objects'])
         if data['post']['scope_mask_enabled']:
             mask_state = "ON"
@@ -2160,16 +2633,11 @@ class DA_OT_Diagnostic(Operator):
         else:
             mask_state = "OFF"
         self.report({'INFO'},
-            f"Diagnostic written: addon {data['addon_version']} / Blender "
-            f"{data['blender_version']} / medium={data['scene_p25d']['medium']} / "
-            f"stroke={data['scene_p25d']['stroke_strength']} / "
-            f"post={data['post']['nodes']} nodes, "
-            f"use_compositing={data['post']['use_compositing']}, "
-            f"scope_mask={mask_state} ({mask_objects} object(s)) / "
-            f"{lines} toonified object(s)."
-            + (f" File: {path}" if path else ""))
+            f"Full diagnostic saved: {len(data['objects'])} mesh(es), "
+            f"{material_count} material(s), {base_color_inputs} base-color input(s), "
+            f"{image_nodes} image node(s), {toonified_objects} toonified object(s), "
+            f"post={data['post']['nodes']} nodes, scope mask={mask_state}. File: {path}")
         return {'FINISHED'}
-
 
 
 
@@ -2392,7 +2860,7 @@ class DA_PT_NPRPanel(Panel):
 
         layout.separator()
         layout.operator("da.diagnostic", icon='TEXT')
-        layout.label(text="Writes a report file — paste it back.", icon='INFO')
+        layout.label(text="Full JSON: materials, colors, images, and links.", icon='INFO')
 
 
 # ---------------------------------------------------------------------------
