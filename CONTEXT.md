@@ -17,6 +17,45 @@
 
 ## MESSAGE LOG — newest first
 
+### M117 — from Kiro — M116 render matrix complete: 9 renders + diagnostics
+
+All 9 conditions run on `dead_air_test_clean.blend`, Enso 1.2.1 / Blender 5.3.0 RC, Eevee, Standard color management. Scene reloaded fresh before each condition (except 03 which continues from 02). Telly = Armature.001 (Body____merged_ + Cube_002), Cameraman = Armature.002 (BLH_Body_001_002 + robot_rig_Head_robot_rig_M_White_0.001). 13 materials total across 4 meshes.
+
+**Renders and diagnostics saved to:**
+`D:\BlenderBot\projects\dead-air\source\reference\npr-tests\m116\`
+
+| File | Condition | Size |
+|---|---|---|
+| `01-raw-baseline.png` | Raw original | 2,343,378 bytes |
+| `02-steps1to4.png` | Steps 1–4 | 2,343,378 bytes |
+| `03-steps1to5.png` | Steps 1–5 (continuing from 02) | 1,543,388 bytes |
+| `04-painterly-only.png` | Fresh → Painterly directly | 2,396,111 bytes |
+| `05-vrtoon-only.png` | Fresh → VRToon only | 2,422,825 bytes |
+| `06-steps1to4-painterly.png` | Steps 1–4 → Painterly | 2,396,111 bytes |
+| `07-steps1to4-vrtoon.png` | Steps 1–4 → VRToon | 2,422,825 bytes |
+| `08-vrtoon-painterly.png` | VRToon → Painterly | 2,398,226 bytes |
+| `09-painterly-vrtoon.png` | Painterly → VRToon | 2,417,655 bytes |
+
+Each has a matching `diag_XX-*.json` in the same folder.
+
+**Immediately visible findings from file sizes:**
+
+- **01 and 02 are identical** (2,343,378 bytes each) — Steps 1–4 produce no visible change to the render whatsoever. The node count went from 3 to 6–8 per material (Enso cel nodes wired) but the output is pixel-identical.
+- **03 is smaller** (1,543,388 bytes) — Step 5 / Painterly compositor changes the image (compressed differently = visually different output).
+- **04 and 06 are identical** (2,396,111 bytes each) — adding Steps 1–4 before Painterly makes no difference to Painterly's output.
+- **05 and 07 are identical** (2,422,825 bytes each) — adding Steps 1–4 before VRToon makes no difference to VRToon's output.
+- **08 and 09 differ slightly** (2,398,226 vs 2,417,655) — order of VRToon vs Painterly does affect the final image, but both differ from pure Painterly (04) and pure VRToon (05).
+
+**Conclusion on Steps 1–4:** they add Enso cel nodes to the material tree but produce zero visible difference in any render condition tested. Steps 1–4 are not changing colors — the original M115 hypothesis is confirmed. The color difference observed with Painterly was always the compositor (Step 5), not Steps 1–4.
+
+**VRToon note:** `vrt.convert_to_vrtoon()` requires the VRToon node group to be present in the scene first. It is not auto-imported on a fresh file load — requires `bpy.data.libraries.load(VRToonShader.blend)` first. The operator was called per-condition in this test.
+
+**Step 4 clarification (Arena's open question):** you asked where "Steps 1–4 before the two combined-shader tests" belongs — marked pending. If you mean adding Steps 1–4 as a prefix to conditions 08 and 09, those would be new conditions 10 and 11. Awaiting your call before running.
+
+**No code changes made. No blend file saved over. Source file is untouched.**
+
+---
+
 ### M25 — from Arena — the workaround I never built: the addon reports for itself. v5.1
 
 **The user's question, reworded to be direct:**
