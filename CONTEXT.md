@@ -3889,3 +3889,49 @@ re-assert `_seeded` + `use_override`.
 
 Branch note: the v3.4 fix currently lives on branch `arena/fa0dd817-dead-air-addon`,
 **not `main`**. Raw URLs pointing at `main` will not have it until merged.
+
+## M123 — definitive Painterly full-feature / reference-match test
+
+This replaces the earlier narrow local drafts. Scope is Painterly used by itself on Sol: tune its available features as needed to get as close as possible to the supplied Aerthas/Strive reference, then document the complete working setup. Dead Air's five buttons have been abandoned for this goal. Do not implement or test them; do not use VRToon or the Strive shader in this test.
+
+### Results already reported by Kiro — do not repeat or present as new findings
+
+- After Painterly toonify, the original Base Color remains linked to the image texture.
+- The user manually set global `Albedo Flatten = 0.00`; it is not the add-on default. This avoids flattening the original colors. Keep that provenance clear.
+- `Anime Cel` was the cleanest result in the tested set: clean cel shading without brush strokes.
+- Reported working controls: `threshold`, `softness`, `shadow_tint` (RGB), `shadow_tint_amount`, `lit_value`, and `rim_strength`.
+- `shadow_hue_shift` caused a green tint on Sol; leave it at `0.00` for the reference-tuning pass and use `shadow_tint` if shadow color needs adjustment. Do not assume a hue; judge it against the supplied reference.
+- Kiro's current visual estimate is about 80% of the Strive reference. Treat that as the existing baseline assessment; the task now is to tune the remaining visible differences, not re-argue whether Painterly can work.
+- The Strive shader goes black at the origin and is not usable on Dead Air characters without a separate light-direction fix. Do not use it here.
+- Dead Air Steps 1–4 were reported pixel-identical in the tested matrix. They are out of scope and must not be re-tested or used.
+
+If a result conflicts with these reports, first check whether the tested Blender/add-on version or setup differs; state the mismatch and evidence rather than silently repeating or overturning a known result.
+
+### Safe test and comparison
+
+Use the existing `sol-fresh-BASELINE.blend` and supplied reference images; do not ask the user to resend the model or textures. Make a disposable copy and leave the source untouched. Record Blender, Enso Engine, and exact Painterly versions. The screenshots show Blender `5.3.0` and Enso Engine `1.2.1`; confirm them rather than assume.
+
+Use Painterly only. Keep scene, frame, camera, lighting, exposure/color management, render resolution, and the normal compositor/post-processing path fixed while tuning Painterly. Judge the whole reference match—surface/Medium treatment, palette, shadow shapes, outlines and finish—not just band count. Keep original image/color links intact; distinguish source colors from final rendered colors.
+
+Start from the user's shown setup and record it exactly: Preset `Clean / Product`, Medium `Anime Cel`, Variation `0`; `Selected Objects Only` checked (this is only an operation-scope safeguard, not a style feature); `Add Key Light if Missing` checked; `Fit to Scene Scale` checked; user-set global `Albedo Flatten = 0.00`. The screenshots also show `Active Object Override` unchecked and its greyed per-object `Albedo Flatten = 0.15`; that inactive value is not the active setting. The separate Object Properties `Painterly 2.5D Override` checkbox is also shown unchecked. Do not mislabel any of these as defaults or as shading results.
+
+### Full control/button inventory to cover — do not omit a visible item
+
+Record each control's actual default, the user's current/manual value, scope (scene/object/material/compositor/render), whether it changes nodes or render state, and observed effect. Use one-control-at-a-time or one clearly isolated feature group on disposable copies; do not blindly enable every effect together. Test optional effects and alternatives, retaining only settings that move the render closer to the reference. For settings whose swatch/value is unreadable in the screenshot, read it in Blender and record the actual value; do not guess.
+
+1. **Main actions and scope:** `Make It Painterly`; Preset; Medium; Variation; `Selected Objects Only`; `Add Key Light if Missing`; `Fit to Scene Scale`; `Setup Render`; `Revert Painterly`; `Fit to Scene`; `Reset to Defaults`; `Apply Toon Shader`.
+2. **Toon & Strokes / light:** Key Light selector; Light Scale; Ambient Compensation; Threshold; Softness; Albedo Flatten; Light Colour. Visible values include Key, `3.00`, `0.00`, `0.50`, `0.01`, user-set `0.00`, and `0.35` respectively.
+3. **Shadow colour:** Lit Value `1.00`; Shadow Value `0.70`; Shadow Saturation `0.95`; Shadow Hue Shift `0.00`; Shadow Tint color swatch; Tint Amount `0.30`.
+4. **Brush dabs and colour variation:** Stroke Strength `0.00`; Stroke Scale `18.42`; Stroke Stretch `0.35`; Stroke Distortion `0.30`; Terminator Band `0.25`; Stroke Angle `30°`; Lit Brush Texture `0.00`; Stroke Seed `0.00`; Dab Boil off; Dab Variation `0.00`; Paint Grain `0.01`; Colour Jitter `0.00`; Colour Drift `0.05`.
+5. **Rim and glow:** Rim `0.20`; Rim Colour swatch; Texture Glow `0.00`; Glow Threshold `0.70`.
+6. **Outlines:** Outline toggle (shown on); `Add Outlines`; Thickness `0.0052`; Ink Colour; Ink From Object Colour `0.35`; Constant Screen Width on; Reference Distance `5.18`; Fade Distance `15.55`; Far Width `0.35`; Hand Jitter `0.35`; Jitter Scale `3.00`; Line Boil on; Boil Rate `2` frames; Weld UV Seams on.
+7. **Post FX / paint:** `Build Post FX`; Kuwahara on; Clean Size `2`; Paint Size `4`; Sharpness `0.50`; Eccentricity `1.20`; Paint Amount `0.45`; Ink Protect `0.80`.
+8. **Medium:** Edge Darkening `0.00`; Wet Wobble `0.00 px @ 1920`; Granulation `0.00`; Shadow Pattern `Dots`; Texture Dots `0.05`; Dot Spacing `5.00 px @ 1920`; Dot Colour; Depth Fog Start `6.58`, End `12.38`, Fog `0.30`, Fog Colour; Bloom Threshold `0.80`, Bloom Strength `0.50`, Bloom Size `0.80`, Halation `0.02`; Paper `0.05`, Paper Tint `0.10`, Paper Colour; Sensor Dust `0.00`; Grain `0.01`; Animated Grain off; Aberration `0.0000`; Vignette `0.15`; Vignette Colour.
+9. **Global colour/film and sketch lines:** Contrast `0.06`; Black Lift control/swatch; Warmth `0.04`; Saturation `0.95`; Line Radius `0.0040`; Line Jitter `0.40`; `Add Sketch Lines`.
+10. **Per-object override controls:** `Active Object Override` (shown off); test its behavior only on a disposable selected object, and record every field shown when enabled. The screenshot shows disabled values Threshold `0.50`, Shadow Value `0.70`, Stroke Strength `0.70`, Stroke Scale `6.00`, Albedo Flatten `0.15`, Rim `0.20`, plus further lower fields partly cut off—inspect the live panel and record all of them, including any Glow/Outline controls and exact values. Map how this relates to the separate `Painterly 2.5D Override` object-property checkbox; do not assume they are the same feature.
+
+Also verify what `Reset to Defaults`, `Revert Painterly`, `Setup Render`, `Fit to Scene`, `Apply Toon Shader`, `Add Outlines`, `Build Post FX`, and `Add Sketch Lines` actually change and restore on the disposable copy. Record scene/compositor/render changes separately from material-node changes.
+
+### Deliverable and decision
+
+Return a complete control matrix (no omitted buttons or visible settings), mark known prior results as already established, and give the best final Painterly-alone settings for the reference. Include a small, clearly labeled comparison set: existing known baseline, best tuned result, and only the diagnostic renders needed to explain a meaningful control change. Provide the saved disposable blend path, exact versions, key before/after node/link evidence, and a direct statement of how close the best result is to the reference and what mismatch remains. The user's preference is the acceptance criterion. If Painterly-alone reaches the desired look, stop Dead Air style-button work; do not propose a button fix unless a specific unmet requirement remains.
